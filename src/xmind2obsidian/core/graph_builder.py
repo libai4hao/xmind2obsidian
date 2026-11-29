@@ -142,7 +142,7 @@ class GraphBuilder:
                 if child_id in merged:
                     condition = sheet.nodes[child_id]
                     label = MermaidEscaper.escape_edge_label(condition.title)
-                    for target_id in self._expand_condition_targets(sheet, child_id, scope, merged):
+                    for target_id in expand_condition_targets(sheet, child_id, scope, merged):
                         graph.edges.append(
                             GraphEdge(
                                 source=mermaid_ids[node_id],
@@ -195,6 +195,11 @@ class GraphBuilder:
         if self.mode != "flow":
             return set()
         merged: set[str] = set()
+        relationship_endpoints = {
+            endpoint
+            for relationship in sheet.relationships
+            for endpoint in (relationship.source_id, relationship.target_id)
+        }
         for node in sheet.nodes.values():
             if node.id not in scope or node.node_type is not NodeType.DECISION:
                 continue
@@ -204,6 +209,8 @@ class GraphBuilder:
                     continue
                 if not self.rules.is_condition_label(child.title):
                     continue
+                if child.id in relationship_endpoints:
+                    continue
                 if child.children and all(grand in scope for grand in child.children):
                     merged.add(child.id)
                 elif child.children:
@@ -211,31 +218,31 @@ class GraphBuilder:
                     continue
         return merged
 
-    def _expand_condition_targets(
-        self,
-        sheet: Sheet,
-        node_id: str,
-        scope: set[str],
-        merged: set[str],
-    ) -> list[str]:
-        targets: list[str] = []
-        node = sheet.nodes.get(node_id)
-        if node is None:
-            return targets
-        seen: set[str] = set()
-        stack = [child_id for child_id in reversed(node.children) if child_id in scope]
-        while stack:
-            child_id = stack.pop()
-            if child_id in seen:
-                continue
-            seen.add(child_id)
-            if child_id in merged:
-                branch = sheet.nodes.get(child_id)
-                if branch is not None:
-                    stack.extend(grand for grand in reversed(branch.children) if grand in scope)
-            else:
-                targets.append(child_id)
+
+def expand_condition_targets(
+    sheet: Sheet,
+    node_id: str,
+    scope: set[str],
+    merged: set[str],
+) -> list[str]:
+    targets: list[str] = []
+    node = sheet.nodes.get(node_id)
+    if node is None:
         return targets
+    seen: set[str] = set()
+    stack = [child_id for child_id in reversed(node.children) if child_id in scope]
+    while stack:
+        child_id = stack.pop()
+        if child_id in seen:
+            continue
+        seen.add(child_id)
+        if child_id in merged:
+            branch = sheet.nodes.get(child_id)
+            if branch is not None:
+                stack.extend(grand for grand in reversed(branch.children) if grand in scope)
+        else:
+            targets.append(child_id)
+    return targets
 
 
 def build_sheet_graphs(sheet: Sheet, options: ConvertOptions) -> list[Graph]:

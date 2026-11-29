@@ -17,6 +17,7 @@ from xmind2obsidian.core.errors import (
     InputNotFoundError,
     InvalidInputError,
     ParseError,
+    UnsafeContentError,
     UnsupportedFormatError,
 )
 from xmind_fixtures import PROJECT_ROOT, write_legacy_xmind, write_zen_xmind
@@ -350,3 +351,166 @@ def test_xmindparser_detect_format_falls_back_to_none(
 
     monkeypatch.setattr(archive_module, "inspect_archive", broken)
     assert XMindParserLibAdapter().detect_format(legacy_file) is None
+
+
+@pytest.mark.parametrize("labels", [7, "oops"])
+def test_zen_malformed_labels_are_ignored_with_warning(tmp_path: Path, labels: object) -> None:
+    content = json.dumps(
+        [
+            {
+                "id": "s",
+                "title": "S",
+                "rootTopic": {"id": "r", "title": "根", "labels": labels},
+            }
+        ]
+    )
+    file = write_zen_xmind(tmp_path / "labels.xmind", [], raw_content=content)
+
+    document = parse_xmind(file)
+
+    assert document.sheets[0].root.labels == []
+    assert any("labels" in warning for warning in document.warnings)
+
+
+@pytest.mark.parametrize("relationships", ["bad", [42, {"end1Id": "r"}]])
+def test_zen_malformed_relationships_are_reported(tmp_path: Path, relationships: object) -> None:
+    content = json.dumps(
+        [
+            {
+                "id": "s",
+                "title": "S",
+                "rootTopic": {"id": "r", "title": "根"},
+                "relationships": relationships,
+            }
+        ]
+    )
+    file = write_zen_xmind(tmp_path / "relationships.xmind", [], raw_content=content)
+
+    document = parse_xmind(file)
+
+    assert document.sheets[0].relationships == []
+    assert any("关系" in warning for warning in document.warnings)
+
+
+def test_explicit_xmindparser_backend_runs_dtd_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "entity.xmind"
+    payload = '<!DOCTYPE content [<!ENTITY a "BOOM">]><content/>'
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.xml", payload)
+    called = False
+    fake = types.ModuleType("xmindparser")
+    fake.config = {}
+
+    def parse(_path):
+        nonlocal called
+        called = True
+        return []
+
+    fake.xmind_to_dict = parse
+    monkeypatch.setitem(sys.modules, "xmindparser", fake)
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    with pytest.raises(ParseError, match="DTD"):
+        parse_xmind(file, backend="xmindparser")
+
+    assert not called
+
+
+def test_xmindparser_malformed_labels_and_relationships_are_reported(
+    legacy_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = types.ModuleType("xmindparser")
+    fake.config = {}
+    fake.xmind_to_dict = lambda _path: [
+        {
+            "id": "s",
+            "title": "S",
+            "topic": {"id": "r", "title": "根", "labels": 7},
+            "relationships": "bad",
+        }
+    ]
+    monkeypatch.setitem(sys.modules, "xmindparser", fake)
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    document = XMindParserLibAdapter().parse(legacy_file)
+
+    assert document.sheets[0].root.labels == []
+    joined = " ".join(document.warnings)
+    assert "labels" in joined
+    assert "关系" in joined
+
+
+def test_archive_entry_count_budget_is_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.adapters import archive as archive_module
+
+    file = write_zen_xmind(tmp_path / "count.xmind", [{"title": "S", "root": {"title": "根"}}])
+    monkeypatch.setattr(archive_module, "MAX_ARCHIVE_ENTRIES", 1, raising=False)
+
+    with pytest.raises(UnsupportedFormatError, match="条目"):
+        parse_xmind(file)
+
+
+def test_archive_total_uncompressed_budget_is_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.adapters import archive as archive_module
+
+    file = write_zen_xmind(tmp_path / "total.xmind", [{"title": "S", "root": {"title": "根"}}])
+    monkeypatch.setattr(archive_module, "MAX_TOTAL_UNCOMPRESSED_BYTES", 1, raising=False)
+
+    with pytest.raises(UnsupportedFormatError, match="解压后总大小"):
+        parse_xmind(file)
+
+
+def test_archive_file_size_budget_is_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.adapters import archive as archive_module
+
+    file = write_zen_xmind(tmp_path / "size.xmind", [{"title": "S", "root": {"title": "根"}}])
+    monkeypatch.setattr(archive_module, "MAX_ARCHIVE_BYTES", 1, raising=False)
+
+    with pytest.raises(UnsupportedFormatError, match="压缩包过大"):
+        parse_xmind(file)
+
+
+def test_oversized_content_json_is_not_hidden_by_xml_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.adapters import archive as archive_module
+
+    xml = (
+        b'<xmap-content><sheet><title>S</title><topic id="r">'
+        b"<title>root</title></topic></sheet></xmap-content>"
+    )
+    payload = json.dumps(
+        [{"title": "S", "rootTopic": {"id": "r", "title": "root", "labels": ["x" * 80]}}]
+    ).encode("utf-8")
+    assert len(xml) < len(payload)
+    file = tmp_path / "dual.xmind"
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.xml", xml)
+        archive.writestr("content.json", payload)
+    monkeypatch.setattr(archive_module, "MAX_ENTRY_BYTES", len(payload) - 1, raising=False)
+
+    with pytest.raises(UnsupportedFormatError, match="content.json 过大"):
+        parse_xmind(file)
+
+
+def test_json_parse_fallback_still_rejects_xml_dtd(tmp_path: Path) -> None:
+    file = tmp_path / "unsafe-fallback.xmind"
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "content.xml",
+            b'<!DOCTYPE xmap-content [<!ENTITY x "y">]>'
+            b'<xmap-content><sheet><title>S</title><topic id="r">'
+            b"<title>root</title></topic></sheet></xmap-content>",
+        )
+        archive.writestr("content.json", b"{broken")
+
+    with pytest.raises(UnsafeContentError, match="DTD"):
+        parse_xmind(file)

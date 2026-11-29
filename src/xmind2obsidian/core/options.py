@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .errors import InvalidInputError
-from .rule_engine import DEFAULT_RULES, RuleSet
+from .rule_engine import RuleSet, clone_rules
 
 VALID_DIRECTIONS: tuple[str, ...] = ("TD", "TB", "LR", "RL", "BT")
 VALID_MODES: tuple[str, ...] = ("tree", "flow")
@@ -37,7 +37,7 @@ class ConvertOptions:
     empty_title_label: str = DEFAULT_EMPTY_TITLE
     backend: str = "auto"
     report: bool = True
-    rules: RuleSet = field(default_factory=lambda: DEFAULT_RULES)
+    rules: RuleSet = field(default_factory=clone_rules)
 
     def validate(self) -> None:
         if self.direction not in VALID_DIRECTIONS:

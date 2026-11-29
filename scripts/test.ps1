@@ -17,10 +17,10 @@ try {
     }
 
     if (-not $NoLint) {
-        & $PythonExe -m ruff check src tests
+        & $PythonExe -m ruff check .
         if ($LASTEXITCODE -ne 0) { throw "ruff check 未通过" }
 
-        & $PythonExe -m ruff format --check src tests
+        & $PythonExe -m ruff format --check .
         if ($LASTEXITCODE -ne 0) { throw "ruff format 未通过" }
     }
 

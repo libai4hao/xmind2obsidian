@@ -9,12 +9,12 @@
 ### Added
 
 - 批次级输出路径分配：同一 Sheet 内、同一文件的多 Sheet、以及同批不同目录的源文件，输出重名时统一编号并写入警告（`输出文件名冲突，X 已改用 Y`），不再出现两条路径相同、后写覆盖先写。
-- 两阶段写入：同批次先全部写临时文件，再逐个提交；覆盖前备份原文件，任一提交失败整体回滚。
-- XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数。
-- XMind Zen 的 topic 级 `boundaries` 统计。
-- 回归用例：`tests/test_review_fixes.py` 新增 28 个用例，覆盖同名输出、回滚、Mermaid 语法、备注转义、XMind 8 统计、DTD、扫描与退出码；另加 README 示例回归和 `xmindparser` 适配器用例。第三方补丁复核再增 7 例（双容器 JSON 优先、JSON 损坏回退 XML 并告警、内联语法转义、代码 span 文件名、重跑幂等含 CRLF、marker 类型校验），全套 155 passed / 1 skipped。
+- 单文件多产物两阶段写入：先写临时文件，再逐个提交；覆盖前备份原文件，该源文件任一产物提交失败即回滚其已覆盖产物。批次仍逐文件提交，不承诺跨文件事务。
+- 启用报告时预留 `conversion-report.json`，JSON IR 等同名产物自动顺延编号，不再相互覆盖；连续重跑保持同一编号产物（默认复用内容一致文件，`overwrite=true` 覆盖该编号文件），不继续递增副本。
+- XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数；XMind Zen 的 topic 级 `boundaries` 也纳入统计。
+- 归档资源预算：压缩包最大 512 MiB、最多 10000 个条目、解压后总计最大 1 GiB、单条目最大 64 MiB；大于 1 MiB 的条目还受 1000 倍压缩比上限约束。
+- 回归用例覆盖同名输出、单文件回滚、图结构与关系校验、Mermaid/Obsidian 语法、配置边界、解析告警、DTD、归档预算、扫描、日志与退出码；另含 README 示例、真实 `xmindparser` 适配器和 Windows 文件名预算回归。当前完整套件为 187 passed / 1 skipped，分支覆盖率 91%。
 - 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
-- `inspect_zip()`：单文件解析只打开一次 zip，适配器在同一句柄内完成格式探测与读取。
 - CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）与 `windows` 任务；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
 
 ### Changed
@@ -23,6 +23,10 @@
 - 格式识别只认显式版本字段（`version` / `appVersion` / `creator.version`），metadata 中的文件名不再把 XMind 8 误判成 2026。
 - 输入目录不含 `.xmind` 时 CLI 打印错误并返回 `2`，与“参数错误”保持一致。
 - 备注转义补齐块级风险：`---` / `===` 行、行首 `|`、`*` / `_` 均转义，避免备注被解析成 setext 标题、表格或强调。
+- Zen 与 `xmindparser` 适配器对非法的 labels / relationships 容器及缺失端点给出汇总告警，不再静默丢弃异常项。
+- 默认规则集按实例深拷贝，避免调用方修改一个 `RuleEngine` / `ConvertOptions` 后污染后续实例。
+- 输出文件名同时按 Unicode 码点、UTF-8 字节与 UTF-16 单元预算截断，降低 Windows 路径超限风险。
+- `flow` 模式不再把 Relationship 端点合并成条件标签，虚线关系与条件分支可以同时保留。
 
 ### Fixed
 
@@ -31,19 +35,25 @@
 - `auto` 后端不再吞掉完整性/安全错误：损坏、加密、缺少 content、DTD/实体声明直接报错，只有“容器可读但内容无法解释”的 `ParseError` 才尝试 `xmindparser` 回退；DTD 改用独立异常类型，避免第三方解析器绕过限制。
 - 按真实 `xmindparser` 的输出修正子节点取值（子主题存放在 `topics` 键下），并在安装了该库时回归验证真实后端的层级结构。
 - XMind 8 的 DTD 检测改用 expat `StartDoctypeDeclHandler`，UTF-16 编码的 `<!DOCTYPE ...>` 也能拒绝；CDATA 中的 `<!DOCTYPE` 文本不再误杀。
-- manifest / metadata 读取套用 5 MB 上限，超大条目提前拒绝。
-- 多格式输出失败时结果只报实际落盘的文件（`outputs=[]`），不再列出已回滚的路径。
+- manifest / metadata / content 等条目读取统一套用单条目大小与压缩比预算，超大条目提前拒绝。
+- 多格式输出失败时结果只报实际落盘的文件（`outputs=[]`），不再列出已回滚的路径；暂存失败也会清理已预占的空目标。
 - XMind 8 的 `notes/html` 备注改为走与 Zen 相同的纯文本清洗，不再把 `<p>` 等标签带进 Markdown。
 - `xmindparser` 后端改为显式栈遍历，并统计 `boundaries` / `summaries` / `detached`；适配器不再被覆盖率排除。
 - 深层嵌套改显式栈：XMind 8 / Zen 解析、归一化、图构建（含子树收集与条件展开）都不再递归，1500 层转换成功；`RecursionError` 仅作为非内置后端/超深 JSON 的兜底可读错误。
 - 容器识别改为 `content.json` 优先：新版 XMind（Zen / 2020+）会附带占位 `content.xml` 兼容旧版，此前会被误判成 XMind 8、只导出单节点提示图；现在 JSON 缺失或解析失败时才回退 XML。
-- Markdown 标题、ID 映射表单元格、标签 / 标记 / 链接转义 Obsidian 内联语法：`[[ ]]`、`#`、`%%`、反引号不再触发双向链接、标签、注释或代码围栏；URL 保留 `#` 片段。
+- Markdown 标题、ID 映射表单元格、标签 / 标记 / 链接转义 Obsidian 内联语法，并先双写已有反斜杠；文件名改用动态反引号分隔符的代码 span；拆图后重复根节点的全部 Mermaid ID 都写入备注和附加信息。
+- 结构校验按边的端点、样式、标签和数量比对，能识别实线/虚线混淆、关系标签变化、重复关系丢失与条件目标减少。
 - 重跑幂等：`overwrite=false` 且目标文件内容与本次输出完全一致时跳过写入，不再生成 `name (2).md` 副本（`convert_file` 与 `atomic_write_text` 均生效）。
 - `rules.marker_type_map` 的节点类型在加载时校验，拼写错误（如 `descision`）明确报错而不是静默失效。
+- 配置中的 `convert` / `rules` / `logging` 必须是表；配置路径必须是可读文件，读取失败转换为明确的输入错误。
+- 超限或不安全的 `content.json` 不再被 XML 回退吞掉；只有允许回退的 `ParseError` 才会尝试兼容 XML。
+- 仅由零宽字符、BOM 或双向控制符组成的节点标题按空标题处理，不再生成不可见节点。
 
 ### Security
 
 - `overwrite=false` 用 `O_EXCL` 预占文件名，缩小“检查后写入”之间的 TOCTOU 窗口。
+- 所有后端在解析前检查归档资源预算；显式 `xmindparser` 后端也会预检 content XML 的 DTD/实体声明，不把未校验内容交给第三方解析器。
+- 日志、异常 traceback 与 CLI 输出转义换行及 C0/C1 控制字符，避免伪造日志行或终端控制序列。
 
 ## [1.0.0] - 2026-11-29
 

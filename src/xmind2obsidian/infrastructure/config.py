@@ -9,7 +9,7 @@ from pathlib import Path
 from ..core.errors import InputNotFoundError, InvalidInputError
 from ..core.models import NodeType
 from ..core.options import ConvertOptions
-from ..core.rule_engine import DEFAULT_RULES, RuleSet
+from ..core.rule_engine import DEFAULT_RULES, RuleSet, clone_rules
 
 
 @dataclass(slots=True)
@@ -74,10 +74,19 @@ def load_config(path: str | Path) -> AppConfig:
     config_path = Path(path)
     if not config_path.exists():
         raise InputNotFoundError(f"配置文件不存在：{config_path}")
+    if not config_path.is_file():
+        raise InvalidInputError(f"配置路径不是文件：{config_path}")
     try:
         raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise InvalidInputError(f"配置文件不是有效 TOML：{config_path}（{exc}）") from exc
+    except OSError as exc:
+        raise InvalidInputError(f"无法读取配置文件 {config_path}：{exc}") from exc
+
+    for section in _ALLOWED_KEYS:
+        value = raw.get(section, {})
+        if not isinstance(value, dict):
+            raise InvalidInputError(f"{section} 必须是表（字典）")
 
     convert = raw.get("convert", {})
     logging_section = raw.get("logging", {})
@@ -111,7 +120,7 @@ def load_config(path: str | Path) -> AppConfig:
 
 def _parse_rules(section: dict) -> RuleSet:
     if not section:
-        return DEFAULT_RULES
+        return clone_rules()
     marker_map = section.get("marker_type_map") or {}
     if not isinstance(marker_map, dict):
         raise InvalidInputError("rules.marker_type_map 必须是表（字典）")

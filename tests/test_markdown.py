@@ -146,3 +146,61 @@ def test_html_in_title_is_escaped_in_markdown(tmp_path: Path) -> None:
 
     assert "&lt;img" in text
     assert '<img src=x onerror="alert(1)">' not in text
+
+
+def test_existing_backslash_cannot_reactivate_heading_syntax() -> None:
+    from xmind2obsidian.exporters.markdown import _escape_inline
+
+    assert _escape_inline(r"\#tag") == r"\\\#tag"
+
+
+def test_filename_code_span_uses_a_safe_delimiter(legacy_file: Path) -> None:
+    source_name = "a`b [[Secret]] #tag.xmind"
+
+    text = MarkdownExporter(ConvertOptions()).render(load_document(legacy_file), source_name).text
+
+    assert "``a`b [[Secret]] #tag.xmind``" in text
+    assert "- 原始文件：``a`b [[Secret]] #tag.xmind``" in text
+
+
+def test_split_graph_root_metadata_lists_every_mermaid_id(tmp_path: Path) -> None:
+    from xmind2obsidian.adapters.base import RawDocument, RawSheet, RawTopic
+    from xmind2obsidian.core.graph_builder import build_sheet_graphs
+    from xmind2obsidian.core.normalizer import Normalizer
+
+    root = RawTopic(
+        title="根",
+        notes="根备注",
+        labels=["根标签"],
+        children=[
+            RawTopic(
+                title=f"分支{index}",
+                children=[RawTopic(title=f"节点{index}-{child}") for child in range(6)],
+            )
+            for index in range(3)
+        ],
+    )
+    options = ConvertOptions(split_large_sheets=True, max_nodes_per_graph=8)
+    document = Normalizer().normalize(
+        RawDocument(
+            source_path="split.xmind",
+            source_format="xmind8",
+            sheets=[RawSheet(title="S", root=root)],
+        )
+    )
+    graphs = build_sheet_graphs(document.sheets[0], options)
+    root_ids = [
+        node.id
+        for graph in graphs
+        for node in graph.nodes
+        if node.internal_id == document.sheets[0].root_id
+    ]
+    assert len(root_ids) == 3
+
+    text = MarkdownExporter(options).render(document, "split.xmind").text
+    notes = text.split("### 节点备注", 1)[1].split("### 节点附加信息", 1)[0]
+    extra = text.split("### 节点附加信息", 1)[1].split("### 节点 ID 映射", 1)[0]
+
+    for mermaid_id in root_ids:
+        assert mermaid_id in notes
+        assert mermaid_id in extra

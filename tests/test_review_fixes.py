@@ -555,3 +555,49 @@ def test_identical_rerun_with_crlf_content(tmp_path: Path) -> None:
     for _ in range(3):
         atomic_write_text(target, "a\r\nb\n")
     assert [p.name for p in tmp_path.iterdir()] == ["c.md"]
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_cli_reserves_report_path_from_json_ir_output(tmp_path: Path, overwrite: bool) -> None:
+    source = write_zen_xmind(
+        tmp_path / "conversion-report.xmind",
+        [{"id": "s", "title": "S", "root": {"id": "r", "title": "根"}}],
+    )
+    out = tmp_path / "out"
+    args = ["convert", "-i", str(source), "-o", str(out), "--format", "json"]
+    if overwrite:
+        args.append("--overwrite")
+
+    for _ in range(2):
+        code = main(args)
+        assert code == 0
+
+    assert sorted(path.name for path in out.iterdir() if path.is_file()) == [
+        "conversion-report (2).json",
+        "conversion-report.json",
+    ]
+    report = json.loads((out / "conversion-report.json").read_text(encoding="utf-8"))
+    ir = json.loads((out / "conversion-report (2).json").read_text(encoding="utf-8"))
+    assert report["total_files"] == 1
+    assert "sheets" in ir
+
+
+def test_long_split_sheet_names_fit_portable_output_budgets(tmp_path: Path) -> None:
+    source_name = "😀" * 40
+    sheet_name = "😀" * 90
+    source = write_zen_xmind(
+        tmp_path / f"{source_name}.xmind",
+        [
+            {"id": "s1", "title": sheet_name, "root": {"id": "r1", "title": "根一"}},
+            {"id": "s2", "title": sheet_name, "root": {"id": "r2", "title": "根二"}},
+        ],
+    )
+
+    result = convert_file(source, tmp_path / "out", ConvertOptions(split_sheets=True))
+
+    assert result.success, result.error
+    assert len(result.outputs) == 2
+    for output in result.outputs:
+        name = Path(output).name
+        assert len(name.encode("utf-8")) <= 226
+        assert len(name.encode("utf-16-le")) // 2 <= 226

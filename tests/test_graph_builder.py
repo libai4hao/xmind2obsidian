@@ -153,3 +153,47 @@ def test_sheet_root_type_is_topic(zen_file: Path) -> None:
     graph = build_graphs(zen_file)[0]
     root_node = next(node for node in graph.nodes if node.internal_id == sheet.root_id)
     assert root_node.node_type is NodeType.TOPIC
+
+
+def test_flow_mode_preserves_relationships_incident_to_conditions() -> None:
+    from xmind2obsidian.adapters.base import RawRelationship
+
+    root = RawTopic(
+        title="流程",
+        children=[
+            RawTopic(
+                title="是否通过？",
+                children=[
+                    RawTopic(
+                        title="是",
+                        source_id="yes",
+                        children=[RawTopic(title="继续")],
+                    ),
+                    RawTopic(title="否", children=[RawTopic(title="返回")]),
+                ],
+            ),
+            RawTopic(title="结束", source_id="end"),
+        ],
+    )
+    document = Normalizer().normalize(
+        RawDocument(
+            source_path="flow.xmind",
+            source_format="xmind8",
+            sheets=[
+                RawSheet(
+                    title="S",
+                    root=root,
+                    relationships=[RawRelationship(source_id="yes", target_id="end", title="跳转")],
+                )
+            ],
+        )
+    )
+
+    graph = build_sheet_graphs(document.sheets[0], ConvertOptions(mode="flow"))[0]
+
+    condition = next(node for node in graph.nodes if node.label == "是")
+    assert condition.internal_id not in graph.merged_ids
+    assert any(
+        edge.style == "dashed" and edge.source == condition.id and edge.label == "跳转"
+        for edge in graph.edges
+    )

@@ -21,6 +21,10 @@ from ..core.errors import (
 from ..core.models import SourceFormat
 
 MAX_ENTRY_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 10000
+MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,19 +45,37 @@ def open_archive(path: Path) -> zipfile.ZipFile:
     if not path.is_file():
         raise InvalidInputError(f"输入不是文件：{path}")
     try:
+        if path.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise UnsupportedFormatError(
+                f"XMind 压缩包过大：{path.name}（上限 {MAX_ARCHIVE_BYTES} 字节）"
+            )
         return zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError) as exc:
         raise CorruptedFileError(f"不是有效的 XMind（ZIP）文件：{path.name}（{exc}）") from exc
 
 
-def read_entry(zf: zipfile.ZipFile, name: str) -> bytes:
+def _validate_entry_info(info: zipfile.ZipInfo, name: str) -> zipfile.ZipInfo:
+    if info.file_size > MAX_ENTRY_BYTES:
+        raise UnsupportedFormatError(f"XMind 包内 {name} 过大，拒绝解析")
+    if (
+        info.file_size > 1024 * 1024
+        and info.compress_size
+        and info.file_size > info.compress_size * MAX_COMPRESSION_RATIO
+    ):
+        raise UnsupportedFormatError(f"XMind 包内 {name} 压缩比异常，拒绝解析")
+    return info
+
+
+def validate_entry(zf: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
     try:
         info = zf.getinfo(name)
     except KeyError as exc:
         raise UnsupportedFormatError(f"XMind 包内缺少 {name}") from exc
-    if info.file_size > MAX_ENTRY_BYTES:
-        raise UnsupportedFormatError(f"XMind 包内 {name} 过大，拒绝解析")
-    return zf.read(info)
+    return _validate_entry_info(info, name)
+
+
+def read_entry(zf: zipfile.ZipFile, name: str) -> bytes:
+    return zf.read(validate_entry(zf, name))
 
 
 def _read_optional_entry(zf: zipfile.ZipFile, name: str) -> bytes | None:
@@ -62,8 +84,7 @@ def _read_optional_entry(zf: zipfile.ZipFile, name: str) -> bytes | None:
         info = zf.getinfo(name)
     except KeyError:
         return None
-    if info.file_size > MAX_ENTRY_BYTES:
-        raise UnsupportedFormatError(f"XMind 包内 {name} 过大，拒绝解析")
+    _validate_entry_info(info, name)
     try:
         return zf.read(info)
     except (OSError, zipfile.BadZipFile):
@@ -82,7 +103,16 @@ def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
     """Classify an already opened container (avoids re-opening the archive)."""
     if path.suffix.lower() != ".xmind":
         raise InvalidInputError(f"不是 .xmind 文件：{path}")
-    entries = tuple(zf.namelist())
+    infos = zf.infolist()
+    if len(infos) > MAX_ARCHIVE_ENTRIES:
+        raise UnsupportedFormatError(
+            f"{path.name} 的 ZIP 条目数量超过上限（{MAX_ARCHIVE_ENTRIES}）"
+        )
+    if sum(info.file_size for info in infos) > MAX_TOTAL_UNCOMPRESSED_BYTES:
+        raise UnsupportedFormatError(
+            f"{path.name} 的解压后总大小超过上限（{MAX_TOTAL_UNCOMPRESSED_BYTES} 字节）"
+        )
+    entries = tuple(info.filename for info in infos)
     names = set(entries)
     has_content_xml = "content.xml" in names
     has_content_json = "content.json" in names
@@ -90,6 +120,7 @@ def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
     has_manifest_json = "manifest.json" in names
 
     encrypted = False
+    manifest_json: dict | None = None
     if has_manifest_xml:
         manifest = (_read_optional_entry(zf, "META-INF/manifest.xml") or b"").decode(
             "utf-8", errors="ignore"
@@ -110,7 +141,9 @@ def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
             f"{path.name} 已加密（XMind 密码保护），本工具无法读取，请先在 XMind 中导出"
         )
 
-    source_format = _json_flavour(zf, names) if has_content_json else SourceFormat.XMIND8
+    source_format = (
+        _json_flavour(zf, names, manifest_json) if has_content_json else SourceFormat.XMIND8
+    )
 
     return ArchiveInfo(
         path=str(path),
@@ -149,7 +182,11 @@ def _version_string(raw: dict) -> str | None:
     return None
 
 
-def _json_flavour(zf: zipfile.ZipFile, names: set[str]) -> SourceFormat:
+def _json_flavour(
+    zf: zipfile.ZipFile,
+    names: set[str],
+    manifest_json: dict | None = None,
+) -> SourceFormat:
     """Distinguish XMind Zen / 2020+ from 2026-era files, when metadata allows it.
 
     Only an explicit version field is inspected: matching the substring ``2026``
@@ -159,7 +196,10 @@ def _json_flavour(zf: zipfile.ZipFile, names: set[str]) -> SourceFormat:
     for candidate in ("metadata.json", "manifest.json"):
         if candidate not in names:
             continue
-        raw = _load_json_bytes(_read_optional_entry(zf, candidate) or b"")
+        if candidate == "manifest.json" and manifest_json is not None:
+            raw = manifest_json
+        else:
+            raw = _load_json_bytes(_read_optional_entry(zf, candidate) or b"")
         if not raw:
             continue
         version = _version_string(raw)

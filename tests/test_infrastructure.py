@@ -39,8 +39,15 @@ def test_discovery_recursive_and_empty(tmp_path: Path) -> None:
 def test_sanitize_filename_edge_cases() -> None:
     assert sanitize_filename("  ..  ") == "未命名"
     assert sanitize_filename("CON") == "_CON"
-    assert len(sanitize_filename("字" * 200)) == 90
+    assert len(sanitize_filename("字" * 200)) <= 90
     assert sanitize_filename('a<b>c:"d"') == "a b c d"
+
+
+def test_sanitize_filename_respects_portable_component_budgets() -> None:
+    for value in ("字" * 200, "😀" * 200):
+        name = sanitize_filename(value)
+        assert len(name.encode("utf-8")) <= 110
+        assert len(name.encode("utf-16-le")) // 2 <= 110
 
 
 def test_unique_path_finds_next_number(tmp_path: Path) -> None:
@@ -99,3 +106,45 @@ def test_logging_uses_bounded_rotation(tmp_path: Path) -> None:
 
     with pytest.raises(InvalidInputError):
         configure_logging(level="LOUD", quiet=True)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("simulated write failure"),
+        UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed"),
+    ],
+)
+def test_stage_failure_removes_the_reserved_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    from xmind2obsidian.infrastructure import file_writer
+
+    original = Path.write_text
+
+    def failing_write(path: Path, *args, **kwargs):
+        if path.name.endswith(".tmp"):
+            raise error
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing_write)
+    target = tmp_path / "reserved.md"
+
+    with pytest.raises(OutputWriteError):
+        file_writer.atomic_write_text(target, "content")
+
+    assert not target.exists()
+
+
+def test_log_output_escapes_control_characters(tmp_path: Path) -> None:
+    from xmind2obsidian.infrastructure.logger import configure_logging
+
+    log_file = tmp_path / "conversion.log"
+    logger = configure_logging(log_file=log_file, level="DEBUG", quiet=True)
+    logger.warning("file=%s", "a\nFORGED\x1b[31m")
+    for handler in logger.handlers:
+        handler.flush()
+
+    logged = log_file.read_text(encoding="utf-8")
+    assert r"a\nFORGED\x1b[31m" in logged
+    assert "\nFORGED" not in logged

@@ -70,7 +70,7 @@ class XMindZenAdapter(XMindParserAdapter):
                     title=_as_text(sheet_data.get("title")) or "",
                     root=self._parse_topic(root_data, ignored),
                     source_id=_as_text(sheet_data.get("id")),
-                    relationships=self._parse_relationships(sheet_data),
+                    relationships=self._parse_relationships(sheet_data, ignored),
                 )
             )
 
@@ -115,13 +115,24 @@ class XMindZenAdapter(XMindParserAdapter):
         return topic
 
     def _topic_fields(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
+        raw_labels = data.get("labels")
+        labels: list[str] = []
+        if raw_labels is not None:
+            if isinstance(raw_labels, list):
+                for item in raw_labels:
+                    if isinstance(item, str):
+                        label = _as_text(item)
+                        if label:
+                            labels.append(label)
+                    else:
+                        ignored["异常 labels"] = ignored.get("异常 labels", 0) + 1
+            else:
+                ignored["异常 labels"] = ignored.get("异常 labels", 0) + 1
         topic = RawTopic(
             title=_as_text(data.get("title")) or "",
             source_id=_as_text(data.get("id")),
             notes=self._parse_notes(data.get("notes")),
-            labels=[
-                label for label in (_as_text(item) for item in data.get("labels") or []) if label
-            ],
+            labels=labels,
             markers=self._parse_markers(data.get("markers")),
             hyperlinks=self._parse_hyperlinks(data),
         )
@@ -182,18 +193,26 @@ class XMindZenAdapter(XMindParserAdapter):
                 links.append(url)
         return links
 
-    @staticmethod
-    def _parse_relationships(sheet_data: dict[str, Any]) -> list[RawRelationship]:
+    def _parse_relationships(
+        self,
+        sheet_data: dict[str, Any],
+        ignored: dict[str, int],
+    ) -> list[RawRelationship]:
         raw = sheet_data.get("relationships")
+        if raw is None:
+            return []
         if not isinstance(raw, list):
+            ignored["异常关系结构"] = ignored.get("异常关系结构", 0) + 1
             return []
         relationships: list[RawRelationship] = []
         for item in raw:
             if not isinstance(item, dict):
+                ignored["异常关系结构"] = ignored.get("异常关系结构", 0) + 1
                 continue
             source = _as_text(item.get("end1Id") or item.get("end1"))
             target = _as_text(item.get("end2Id") or item.get("end2"))
             if not source or not target:
+                ignored["缺少端点的关系"] = ignored.get("缺少端点的关系", 0) + 1
                 continue
             relationships.append(
                 RawRelationship(

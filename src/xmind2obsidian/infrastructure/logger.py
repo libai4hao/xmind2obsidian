@@ -16,6 +16,37 @@ _MAX_BYTES = 5 * 1024 * 1024
 _BACKUP_COUNT = 3
 
 
+def terminal_safe(value: object) -> str:
+    text = str(value)
+    escaped: list[str] = []
+    for char in text:
+        if char == "\n":
+            escaped.append(r"\n")
+        elif char == "\r":
+            escaped.append(r"\r")
+        elif char == "\t":
+            escaped.append(r"\t")
+        elif ord(char) < 32 or 127 <= ord(char) <= 159:
+            escaped.append(f"\\x{ord(char):02x}")
+        else:
+            escaped.append(char)
+    return "".join(escaped)
+
+
+class _ControlCharacterFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = terminal_safe(record.getMessage())
+        record.args = ()
+        return True
+
+
+class _SafeFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        if record.exc_info:
+            record.exc_text = terminal_safe(self.formatException(record.exc_info))
+        return super().format(record)
+
+
 def get_logger(name: str | None = None) -> logging.Logger:
     return logging.getLogger(LOGGER_NAME if not name else f"{LOGGER_NAME}.{name}")
 
@@ -36,11 +67,13 @@ def configure_logging(
             logger.removeHandler(handler)
             handler.close()
 
-    formatter = logging.Formatter(_FORMAT, datefmt=_DATEFMT)
+    formatter = _SafeFormatter(_FORMAT, datefmt=_DATEFMT)
+    control_filter = _ControlCharacterFilter()
 
     if not quiet:
         console = logging.StreamHandler()
         console.setFormatter(formatter)
+        console.addFilter(control_filter)
         setattr(console, _TAG, True)
         logger.addHandler(console)
 
@@ -54,6 +87,7 @@ def configure_logging(
             encoding="utf-8",
         )
         file_handler.setFormatter(formatter)
+        file_handler.addFilter(control_filter)
         setattr(file_handler, _TAG, True)
         logger.addHandler(file_handler)
 

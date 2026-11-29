@@ -7,6 +7,7 @@ together. Both the CLI and library users call into it.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 
@@ -49,18 +50,20 @@ class OutputAllocator:
     replaces the earlier one, so every planned path goes through here.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, reserved: Iterable[str | Path] = ()) -> None:
         self._used: dict[str, Path] = {}
+        self._reserved = {self._key(Path(path)) for path in reserved}
 
     def allocate(self, path: Path, *, overwrite: bool) -> tuple[Path, str | None]:
         base = Path(path)
         if self._free(base, allow_existing=overwrite):
             self._used[self._key(base)] = base
             return base, None
-        in_run_conflict = self._key(base) in self._used
+        base_key = self._key(base)
+        in_run_conflict = base_key in self._used or base_key in self._reserved
         for index in range(2, 1000):
             candidate = base.with_name(f"{base.stem} ({index}){base.suffix}")
-            if self._free(candidate, allow_existing=False):
+            if self._free(candidate, allow_existing=overwrite and base_key in self._reserved):
                 self._used[self._key(candidate)] = candidate
                 note = None
                 if in_run_conflict:
@@ -71,7 +74,7 @@ class OutputAllocator:
     def reuse_identical(self, path: Path, content: str) -> bool:
         """True when ``path`` already holds exactly ``content``: re-runs are idempotent."""
         base = Path(path)
-        if self._key(base) in self._used or not base.is_file():
+        if self._key(base) in self._used or self._key(base) in self._reserved or not base.is_file():
             return False
         try:
             if base.read_bytes().decode("utf-8") != content:
@@ -81,12 +84,23 @@ class OutputAllocator:
         self._used[self._key(base)] = base
         return True
 
+    def _find_identical(self, path: Path, content: str) -> Path | None:
+        base = Path(path)
+        if self.reuse_identical(base, content):
+            return base
+        for index in range(2, 1000):
+            candidate = base.with_name(f"{base.stem} ({index}){base.suffix}")
+            if self.reuse_identical(candidate, content):
+                return candidate
+        return None
+
     @staticmethod
     def _key(path: Path) -> str:
         return str(path.absolute()).casefold()
 
     def _free(self, path: Path, *, allow_existing: bool) -> bool:
-        if self._key(path) in self._used:
+        key = self._key(path)
+        if key in self._used or key in self._reserved:
             return False
         return allow_existing or not path.exists()
 
@@ -140,8 +154,9 @@ def convert_file(
         allocated: list[tuple[Path, str]] = []
         reused: list[Path] = []
         for path, content in plans:
-            if not opts.overwrite and owner.reuse_identical(path, content):
-                reused.append(path)
+            identical = owner._find_identical(path, content) if not opts.overwrite else None
+            if identical is not None:
+                reused.append(identical)
                 continue
             target, note = owner.allocate(path, overwrite=opts.overwrite)
             if note:
@@ -201,6 +216,7 @@ def convert_directory(
     options: ConvertOptions | None = None,
     *,
     recursive: bool | None = None,
+    allocator: OutputAllocator | None = None,
 ) -> BatchResult:
     """Convert every .xmind file under ``input_dir`` (one failure never stops the batch)."""
     opts = options or ConvertOptions()
@@ -213,7 +229,7 @@ def convert_directory(
     files = discover_xmind_files(base, recursive=opts.recursive)
 
     results: list[FileResult] = []
-    allocator = OutputAllocator()
+    owner = allocator or OutputAllocator()
     for file_path in files:
         target_dir = output_root
         if opts.preserve_subdirs:
@@ -222,7 +238,7 @@ def convert_directory(
             except ValueError:
                 target_dir = output_root
         results.append(
-            convert_file(file_path, target_dir, opts, report_root=output_root, allocator=allocator)
+            convert_file(file_path, target_dir, opts, report_root=output_root, allocator=owner)
         )
 
     batch = BatchResult(
@@ -248,6 +264,8 @@ def convert_path(
     input_path: str | Path,
     output_dir: str | Path,
     options: ConvertOptions | None = None,
+    *,
+    allocator: OutputAllocator | None = None,
 ) -> BatchResult:
     """Convert a file or a directory and always return a :class:`BatchResult`."""
     path = Path(input_path)
@@ -255,10 +273,10 @@ def convert_path(
         raise InputNotFoundError(f"输入路径不存在：{path}")
     opts = options or ConvertOptions()
     if path.is_dir():
-        return convert_directory(path, output_dir, opts)
+        return convert_directory(path, output_dir, opts, allocator=allocator)
     if path.suffix.lower() != ".xmind":
         raise InvalidInputError(f"输入文件不是 .xmind：{path.name}")
-    result = convert_file(path, output_dir, opts)
+    result = convert_file(path, output_dir, opts, allocator=allocator)
     return BatchResult(
         total_files=1,
         results=[result],

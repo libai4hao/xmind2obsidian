@@ -43,6 +43,17 @@ class RuleSet:
 DEFAULT_RULES = RuleSet()
 
 
+def clone_rules(rules: RuleSet = DEFAULT_RULES) -> RuleSet:
+    return RuleSet(
+        decision_suffixes=rules.decision_suffixes,
+        decision_keywords=rules.decision_keywords,
+        condition_labels=rules.condition_labels,
+        start_keywords=rules.start_keywords,
+        end_keywords=rules.end_keywords,
+        marker_type_map=dict(rules.marker_type_map),
+    )
+
+
 def _normalise(text: str | None) -> str:
     return (text or "").strip()
 
@@ -57,7 +68,7 @@ class RuleEngine:
     """Classifies IR nodes and recognises condition labels."""
 
     def __init__(self, rules: RuleSet | None = None) -> None:
-        self.rules = rules or DEFAULT_RULES
+        self.rules = rules or clone_rules()
 
     # ------------------------------------------------------------------ types
     def classify(

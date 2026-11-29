@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import __version__
 from .adapters import parse_xmind
-from .application import convert_path
+from .application import OutputAllocator, convert_path
 from .core.errors import InputNotFoundError, InvalidInputError, XMind2ObsidianError
 from .core.options import (
     VALID_BACKENDS,
@@ -24,7 +24,7 @@ from .core.options import (
 )
 from .core.rule_engine import RuleEngine
 from .infrastructure.config import load_config
-from .infrastructure.logger import configure_logging
+from .infrastructure.logger import configure_logging, terminal_safe
 from .infrastructure.report import write_json_report
 
 REPORT_NAME = "conversion-report.json"
@@ -119,15 +119,15 @@ def main(argv: list[str] | None = None) -> int:
         return _run_convert(args)
     except (InputNotFoundError, InvalidInputError) as exc:
         # Path / config / option errors are user input errors: no traceback, code 2.
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"错误：{terminal_safe(exc)}", file=sys.stderr)
         return 2
     except XMind2ObsidianError as exc:
         # A readable input or output could not be converted: report, code 1.
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"错误：{terminal_safe(exc)}", file=sys.stderr)
         return 1
     except OSError as exc:
         # Log directory / report writing can still fail outside the per-file guard.
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"错误：{terminal_safe(exc)}", file=sys.stderr)
         return 1
 
 
@@ -157,26 +157,27 @@ def _run_convert(args: argparse.Namespace) -> int:
     for key in unknown_config_keys:
         logger.warning("配置项 %s 不在支持的键列表中，已按默认值处理（请检查拼写）", key)
 
-    batch = convert_path(args.input, args.output, options)
+    allocator = OutputAllocator([args.output / REPORT_NAME]) if options.report else None
+    batch = convert_path(args.input, args.output, options, allocator=allocator)
 
     if options.report:
         report_path = write_json_report(batch, args.output / REPORT_NAME)
-        print(f"报告：{report_path}")
+        print(f"报告：{terminal_safe(report_path)}")
 
     print(f"共 {batch.total_files} 个文件：成功 {batch.success_count}，失败 {batch.failed_count}")
     for result in batch.results:
-        name = Path(result.source).name
+        name = terminal_safe(Path(result.source).name)
         if result.success:
-            outputs = "、".join(result.outputs) if result.outputs else "（无输出）"
+            outputs = terminal_safe("、".join(result.outputs)) if result.outputs else "（无输出）"
             print(f"  [OK] {name} → {outputs}")
         else:
-            print(f"  [FAIL] {name}：{result.error}")
+            print(f"  [FAIL] {name}：{terminal_safe(result.error)}")
     for warning in batch.warnings:
-        print(f"  提示：{warning}")
+        print(f"  提示：{terminal_safe(warning)}")
 
     if batch.total_files == 0:
         # Nothing was converted: treat it as an input problem, not success.
-        print(f"错误：{args.input} 下没有可转换的 .xmind 文件", file=sys.stderr)
+        print(f"错误：{terminal_safe(args.input)} 下没有可转换的 .xmind 文件", file=sys.stderr)
         return 2
     return 0 if batch.failed_count == 0 else 1
 
@@ -204,15 +205,15 @@ def _run_info(args: argparse.Namespace) -> int:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
 
-    print(f"文件：{summary['source']}")
+    print(f"文件：{terminal_safe(summary['source'])}")
     print(f"格式：{summary['format']}")
     for index, sheet in enumerate(summary["sheets"], start=1):
         print(
-            f"  Sheet {index}：{sheet['title']}（节点 {sheet['nodes']}，"
+            f"  Sheet {index}：{terminal_safe(sheet['title'])}（节点 {sheet['nodes']}，"
             f"关联 {sheet['relationships']}，判断节点 {sheet['decisions']}）"
         )
     for warning in summary["warnings"]:
-        print(f"  警告：{warning}")
+        print(f"  警告：{terminal_safe(warning)}")
     return 0
 
 

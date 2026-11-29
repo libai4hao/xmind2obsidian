@@ -13,8 +13,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from ..core.errors import ParseError, UnsupportedFormatError
-from ..core.models import SourceFormat
+from ..core.errors import ParseError, UnsafeContentError, UnsupportedFormatError
+from .archive import ArchiveInfo
 from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
 
 
@@ -34,6 +34,24 @@ class XMindParserLibAdapter(XMindParserAdapter):
     def available() -> bool:
         return importlib.util.find_spec("xmindparser") is not None
 
+    @staticmethod
+    def _preflight(file_path: Path) -> ArchiveInfo:
+        from .archive import inspect_archive, open_archive, read_entry, validate_entry
+        from .xmind_legacy import contains_doctype
+
+        info = inspect_archive(file_path)
+        with open_archive(file_path) as zf:
+            if info.has_content_json:
+                validate_entry(zf, "content.json")
+            if info.has_content_xml:
+                payload = read_entry(zf, "content.xml")
+                if contains_doctype(payload):
+                    raise UnsafeContentError(
+                        f"{file_path.name} 的 content.xml 包含 DTD/实体声明，"
+                        "出于安全考虑拒绝交给第三方解析器"
+                    )
+        return info
+
     def detect_format(self, file_path: Path) -> str | None:
         try:
             from .archive import inspect_archive
@@ -46,6 +64,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
         self.validate(file_path)
         if not self.available():
             raise UnsupportedFormatError("后端 xmindparser 未安装，请执行：pip install xmindparser")
+        info = self._preflight(file_path)
 
         import xmindparser  # noqa: PLC0415  (optional dependency, imported lazily)
 
@@ -63,7 +82,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
         if not isinstance(data, list) or not data:
             raise ParseError(f"{file_path.name} 中没有可转换的 Sheet")
 
-        source_format = self.detect_format(file_path) or SourceFormat.XMIND_PARSER.value
+        source_format = info.source_format
         ignored: dict[str, int] = {}
         sheets: list[RawSheet] = []
         for sheet_data in data:
@@ -77,7 +96,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
                     title=_text(sheet_data.get("title")) or "",
                     root=self._parse_topic(root, ignored),
                     source_id=_text(sheet_data.get("id")),
-                    relationships=self._parse_relationships(sheet_data),
+                    relationships=self._parse_relationships(sheet_data, ignored),
                 )
             )
 
@@ -97,7 +116,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
 
     def _parse_topic(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
         """Build a topic tree without Python recursion (deep maps stay flat)."""
-        topic = self._topic_fields(data)
+        topic = self._topic_fields(data, ignored)
         stack: list[tuple[dict[str, Any], RawTopic]] = [(data, topic)]
         while stack:
             current_data, parent = stack.pop()
@@ -113,7 +132,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
             if isinstance(attached, list):
                 for child in attached:
                     if isinstance(child, dict):
-                        child_topic = self._topic_fields(child)
+                        child_topic = self._topic_fields(child, ignored)
                         parent.children.append(child_topic)
                         pending.append((child, child_topic))
                     else:
@@ -134,9 +153,21 @@ class XMindParserLibAdapter(XMindParserAdapter):
                 if isinstance(value, list) and value:
                     ignored[key] = ignored.get(key, 0) + len(value)
 
-    def _topic_fields(self, data: dict[str, Any]) -> RawTopic:
+    def _topic_fields(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
         markers = data.get("makers") or data.get("markers") or []
-        labels = data.get("labels") or []
+        raw_labels = data.get("labels")
+        labels: list[str] = []
+        if raw_labels is not None:
+            if isinstance(raw_labels, list):
+                for item in raw_labels:
+                    if isinstance(item, str):
+                        label = _text(item)
+                        if label:
+                            labels.append(label)
+                    else:
+                        ignored["异常 labels"] = ignored.get("异常 labels", 0) + 1
+            else:
+                ignored["异常 labels"] = ignored.get("异常 labels", 0) + 1
         links: list[str] = []
         for key in ("hyperlink", "href"):
             value = _text(data.get(key))
@@ -147,7 +178,7 @@ class XMindParserLibAdapter(XMindParserAdapter):
             title=_text(data.get("title")) or "",
             source_id=_text(data.get("id") or data.get("topicId")),
             notes=_text(data.get("note") or data.get("notes")),
-            labels=[item for item in (_text(label) for label in labels) if item],
+            labels=labels,
             markers=self._marker_ids(markers),
             hyperlinks=links,
         )
@@ -166,18 +197,26 @@ class XMindParserLibAdapter(XMindParserAdapter):
                 result.append(marker)
         return result
 
-    @staticmethod
-    def _parse_relationships(sheet_data: dict[str, Any]) -> list[RawRelationship]:
+    def _parse_relationships(
+        self,
+        sheet_data: dict[str, Any],
+        ignored: dict[str, int],
+    ) -> list[RawRelationship]:
         raw = sheet_data.get("relationships")
+        if raw is None:
+            return []
         if not isinstance(raw, list):
+            ignored["异常关系结构"] = ignored.get("异常关系结构", 0) + 1
             return []
         relationships: list[RawRelationship] = []
         for item in raw:
             if not isinstance(item, dict):
+                ignored["异常关系结构"] = ignored.get("异常关系结构", 0) + 1
                 continue
             source = _text(item.get("end1") or item.get("end1Id"))
             target = _text(item.get("end2") or item.get("end2Id"))
             if not source or not target:
+                ignored["缺少端点的关系"] = ignored.get("缺少端点的关系", 0) + 1
                 continue
             relationships.append(
                 RawRelationship(

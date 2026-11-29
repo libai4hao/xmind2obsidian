@@ -155,3 +155,13 @@ def test_node_types_and_root_marker() -> None:
     assert sheet.nodes[sheet.root_id].node_type is NodeType.TOPIC
     assert sheet.nodes["n0002"].node_type is NodeType.DECISION
     assert sheet.nodes["n0003"].node_type is NodeType.STEP
+
+
+def test_invisible_only_titles_use_the_empty_placeholder() -> None:
+    document = Normalizer(empty_title_label="（空）").normalize(
+        _document([RawSheet(title="S", root=_topic("\u200b\ufeff\u202e", "r"))])
+    )
+
+    sheet = document.sheets[0]
+    assert sheet.nodes[sheet.root_id].title == "（空）"
+    assert any("文本为空" in warning for warning in sheet.warnings)

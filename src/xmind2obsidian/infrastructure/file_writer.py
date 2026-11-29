@@ -36,16 +36,27 @@ _RESERVED_NAMES = {
     "LPT9",
 }
 _MAX_STEM = 90
+_MAX_STEM_BYTES = 110
+_MAX_STEM_UTF16_UNITS = 110
+
+
+def _truncate_component(value: str, max_length: int) -> str:
+    value = value[:max_length]
+    while value and (
+        len(value.encode("utf-8")) > _MAX_STEM_BYTES
+        or len(value.encode("utf-16-le")) // 2 > _MAX_STEM_UTF16_UNITS
+    ):
+        value = value[:-1]
+    return value.rstrip(" .")
 
 
 def sanitize_filename(name: str, *, fallback: str = "未命名", max_length: int = _MAX_STEM) -> str:
     """Make a sheet / file title safe on Windows, macOS and Linux."""
     cleaned = _INVALID_CHARS.sub(" ", name or "")
     cleaned = " ".join(cleaned.split()).strip(" .")
+    cleaned = _truncate_component(cleaned, max_length)
     if not cleaned:
-        cleaned = fallback
-    if len(cleaned) > max_length:
-        cleaned = cleaned[:max_length].rstrip(" .")
+        cleaned = _truncate_component(fallback, max_length) or "未命名"
     if cleaned.upper() in _RESERVED_NAMES:
         cleaned = f"_{cleaned}"
     return cleaned
@@ -119,9 +130,12 @@ def stage_text(path: str | Path, content: str, *, overwrite: bool = False) -> St
     temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         temp.write_text(content, encoding="utf-8", newline="\n")
-    except OSError as exc:
+    except (OSError, UnicodeEncodeError) as exc:
         with suppress(OSError):
             temp.unlink(missing_ok=True)
+        if reserved:
+            with suppress(OSError):
+                target.unlink(missing_ok=True)
         raise OutputWriteError(f"写入 {target} 失败：{exc}") from exc
     return StagedOutput(temp=temp, target=target, reserved=reserved)
 

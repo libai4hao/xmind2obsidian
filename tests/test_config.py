@@ -70,3 +70,27 @@ def test_invalid_option_values_are_rejected() -> None:
         ConvertOptions(mode="graph").validate()
     with pytest.raises(InvalidInputError):
         ConvertOptions(output_format="pdf").validate()
+
+
+@pytest.mark.parametrize("section", ['convert = "x"', 'rules = ["x"]', 'logging = "x"'])
+def test_wrong_section_type_is_rejected(tmp_path: Path, section: str) -> None:
+    config = tmp_path / "bad-section.toml"
+    config.write_text(section + "\n", encoding="utf-8")
+
+    with pytest.raises(InvalidInputError):
+        load_config(config)
+
+
+def test_directory_config_path_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(InvalidInputError):
+        load_config(tmp_path)
+
+
+def test_default_rule_maps_are_not_shared() -> None:
+    first = ConvertOptions()
+    second = ConvertOptions()
+
+    first.rules.marker_type_map["custom"] = "start"
+
+    assert "custom" not in second.rules.marker_type_map
+    assert "custom" not in DEFAULT_RULES.marker_type_map

@@ -17,6 +17,8 @@
 判定顺序：先看加密标记 → 优先 `content.json`，JSON 缺失或解析失败时回退 `content.xml`。两者都没有时抛 `UnsupportedFormatError`。
 ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口即拒绝。
 
+所有后端在读取内容前都执行容器预检：压缩包不超过 512 MiB、ZIP 条目不超过 10000 个、解压后总大小不超过 1 GiB、单条目不超过 64 MiB；解压后大于 1 MiB 的条目还受 1000 倍压缩比上限约束。超限会明确拒绝，不进行无界解压。显式 `--backend xmindparser` 也会预检 `content.xml` 的 DTD/实体声明，避免把未校验内容交给第三方解析器。
+
 ## 2. XMind 8（content.xml）
 
 结构（已省略命名空间）：
@@ -113,12 +115,13 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | `Relationship` | `relationships[].end1Id` / `end2Id` / `title`（兼容 `end1` / `end2`） |
 
 `children.detached`、`children.summary` 与 topic 级 `boundaries`（JSON 里的 `boundaries` 数组）不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。
+`labels` 必须是字符串数组；容器类型错误或数组内存在非字符串时，非法项被忽略并汇总告警。`relationships` 必须是对象数组；非对象项、缺少端点或端点无法解析的项会被丢弃并汇总告警，不会静默消失。`xmindparser` 适配器对转换后的数据执行同样的字段校验。
 `content.json` 无法按 UTF-8 JSON 解析时抛 `ParseError`，提示可能加密或损坏。
 
 ## 4. 归一化规则
 
 - 节点 ID 由 normalizer 统一分配（`n0001`…），跨 Sheet 唯一；`source_id` 保留 XMind 原 ID 供追溯。
-- Sheet 没有标题时使用 `Sheet <序号>` 并给出警告；节点文本为空时使用 `（无标题）`（可配置）。
+- Sheet 没有标题时使用 `Sheet <序号>` 并给出警告；节点文本为空，或仅由零宽字符、BOM、双向控制符组成时使用 `（无标题）`（可配置）。
 - 重复的 XMind 节点 ID 会告警，但不会覆盖已有映射；首个映射生效。
 - 关联关系端点不存在（ID 找不到）时丢弃该关系并记录警告，不会编造节点。
 - 超大 Sheet 按顶层分支拆图后，跨块的 Relationship 无法在单个 Mermaid 图中绘制，会在 Markdown 警告区、日志与报告中汇总说明；同一分块内的关系仍参与结构校验。
@@ -149,4 +152,4 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | database | `[("...")]` 圆柱体 | 配置 `marker_type_map` |
 
 父子边为实线 `-->`；Relationship 为虚线 `-.->`，带标签时写作 `-.->|"标签"|`。
-`flow` 模式会把判断节点下的条件子节点合并成 `-->|"是"|` / `-->|"否"|`，且只为有子节点的条件节点合并。
+`flow` 模式会把判断节点下的条件子节点合并成 `-->|"是"|` / `-->|"否"|`，且只为有子节点的条件节点合并；如果子节点同时是 Relationship 端点，则保留为可见节点，不合并成标签，以免虚线关系丢失。

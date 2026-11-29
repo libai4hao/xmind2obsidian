@@ -34,7 +34,7 @@ def _parse_with_builtin(file_path: Path) -> RawDocument:
         try:
             return XMindZenAdapter().parse(file_path)
         except (UnsupportedFormatError, ParseError) as exc:
-            if not info.has_content_xml:
+            if not info.has_content_xml or not getattr(exc, "fallback_allowed", False):
                 raise
             document = XMindLegacyAdapter().parse(file_path)
             document.warnings.append(

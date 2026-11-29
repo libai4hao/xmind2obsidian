@@ -7,6 +7,7 @@ one consistent structure.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from .errors import ParseError
@@ -18,10 +19,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..adapters.base import RawDocument, RawSheet, RawTopic
 
 
+_INVISIBLE_CONTROLS = re.compile(r"[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
 def _clean_text(value: str | None) -> str | None:
     if value is None:
         return None
-    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    text = _INVISIBLE_CONTROLS.sub("", value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     return text or None
 
 

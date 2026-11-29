@@ -64,6 +64,7 @@ def _escape_note(value: str) -> str:
     """
     lines: list[str] = []
     for line in _escape_text(value).split("\n"):
+        line = line.replace("\\", "\\\\")
         line = _LIST_MARKER.sub(
             lambda m: (
                 m.group(1) + (f"\\{m.group(2)}" if m.group(2) else f"{m.group(3)}\\{m.group(4)}")
@@ -88,12 +89,21 @@ def _escape_inline(value: str, *, tags: bool = True) -> str:
     and backticks would become live vault objects. ``tags=False`` keeps ``#``
     intact for URLs with fragments.
     """
-    text = _escape_text(value)
+    text = _escape_text(value).replace("\\", "\\\\")
     text = text.replace("[", "\\[").replace("]", "\\]").replace("`", "\\`")
     text = text.replace("%%", "\\%\\%")
     if tags:
         text = text.replace("#", "\\#")
     return text
+
+
+def _code_span(value: str) -> str:
+    text = " ".join(value.split())
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    delimiter = "`" * (longest + 1)
+    if text.startswith("`") or text.endswith("`"):
+        text = f" {text} "
+    return f"{delimiter}{text}{delimiter}"
 
 
 def _heading(value: str) -> str:
@@ -126,7 +136,7 @@ class MarkdownExporter(Exporter):
 
         lines.extend([f"# {_heading(stem)}", ""])
         lines.append(
-            f"> 由 xmind2obsidian 从 `{_escape_text(source_name)}` 转换生成，请勿直接反写原文件。"
+            f"> 由 xmind2obsidian 从 {_code_span(source_name)} 转换生成，请勿直接反写原文件。"
         )
         lines.append("")
 
@@ -181,8 +191,8 @@ class MarkdownExporter(Exporter):
             lines.extend(["```mermaid", self.renderer.render(graph), "```", ""])
 
         lines.extend(["### 转换信息", ""])
-        lines.append(f"- 原始文件：`{_escape_text(source_name)}`")
-        lines.append(f"- Sheet：`{_escape_text(' '.join(sheet.title.split()))}`（{source_format}）")
+        lines.append(f"- 原始文件：{_code_span(source_name)}")
+        lines.append(f"- Sheet：{_code_span(' '.join(sheet.title.split()))}（{source_format}）")
         lines.append(f"- 节点数量：{sheet.node_count}")
         graph_nodes = sum(len(graph.nodes) for graph in graphs)
         merged = {merged_id for graph in graphs for merged_id in graph.merged_ids}
@@ -260,7 +270,10 @@ class MarkdownExporter(Exporter):
 
     @staticmethod
     def _notes_section(sheet: Sheet, graphs: list[Graph]) -> list[str]:
-        ids = {node.internal_id: node.id for graph in graphs for node in graph.nodes}
+        ids: dict[str, list[str]] = {}
+        for graph in graphs:
+            for node in graph.nodes:
+                ids.setdefault(node.internal_id, []).append(node.id)
         noted = [node for node in sheet.iter_nodes() if node.notes and node.id in ids]
         if not noted:
             return []
@@ -268,13 +281,17 @@ class MarkdownExporter(Exporter):
         lines = ["### 节点备注", ""]
         for node in noted:
             body = _escape_note(node.notes or "").replace("\n", "\n  ")
-            lines.append(f"- **{ids[node.id]} · {_heading(node.title)}**：{body}")
+            mermaid_ids = "、".join(ids[node.id])
+            lines.append(f"- **{mermaid_ids} · {_heading(node.title)}**：{body}")
         lines.append("")
         return lines
 
     @staticmethod
     def _extra_section(sheet: Sheet, graphs: list[Graph]) -> list[str]:
-        ids = {node.internal_id: node.id for graph in graphs for node in graph.nodes}
+        ids: dict[str, list[str]] = {}
+        for graph in graphs:
+            for node in graph.nodes:
+                ids.setdefault(node.internal_id, []).append(node.id)
         items: list[str] = []
         for node in sheet.iter_nodes():
             if node.id not in ids:
@@ -287,9 +304,8 @@ class MarkdownExporter(Exporter):
             if node.hyperlinks:
                 details.append("链接：" + _escape_inline("、".join(node.hyperlinks), tags=False))
             if details:
-                items.append(
-                    f"- **{ids[node.id]} · {_heading(node.title)}**：" + "；".join(details)
-                )
+                mermaid_ids = "、".join(ids[node.id])
+                items.append(f"- **{mermaid_ids} · {_heading(node.title)}**：" + "；".join(details))
         if not items:
             return []
         return ["### 节点附加信息", "", *items, ""]
