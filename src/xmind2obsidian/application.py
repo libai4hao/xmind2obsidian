@@ -68,6 +68,19 @@ class OutputAllocator:
                 return candidate, note
         raise OutputWriteError(f"无法为 {base.name} 找到可用的输出文件名")
 
+    def reuse_identical(self, path: Path, content: str) -> bool:
+        """True when ``path`` already holds exactly ``content``: re-runs are idempotent."""
+        base = Path(path)
+        if self._key(base) in self._used or not base.is_file():
+            return False
+        try:
+            if base.read_bytes().decode("utf-8") != content:
+                return False
+        except (OSError, UnicodeDecodeError):
+            return False
+        self._used[self._key(base)] = base
+        return True
+
     @staticmethod
     def _key(path: Path) -> str:
         return str(path.absolute()).casefold()
@@ -125,7 +138,11 @@ def convert_file(
 
         plans = _render_outputs(document, graphs_by_sheet, source, output_root, opts)
         allocated: list[tuple[Path, str]] = []
+        reused: list[Path] = []
         for path, content in plans:
+            if not opts.overwrite and owner.reuse_identical(path, content):
+                reused.append(path)
+                continue
             target, note = owner.allocate(path, overwrite=opts.overwrite)
             if note:
                 warnings.append(note)
@@ -135,7 +152,7 @@ def convert_file(
         try:
             for target, content in allocated:
                 staged.append(stage_text(target, content, overwrite=opts.overwrite))
-            written = commit_staged(staged)
+            written = reused + commit_staged(staged)
         except Exception:
             discard_staged(staged)
             raise

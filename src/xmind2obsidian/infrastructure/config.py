@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.errors import InputNotFoundError, InvalidInputError
+from ..core.models import NodeType
 from ..core.options import ConvertOptions
 from ..core.rule_engine import DEFAULT_RULES, RuleSet
 
@@ -114,6 +115,13 @@ def _parse_rules(section: dict) -> RuleSet:
     marker_map = section.get("marker_type_map") or {}
     if not isinstance(marker_map, dict):
         raise InvalidInputError("rules.marker_type_map 必须是表（字典）")
+    valid_types = {member.value for member in NodeType}
+    for marker, node_type in marker_map.items():
+        if str(node_type) not in valid_types:
+            raise InvalidInputError(
+                f"rules.marker_type_map[{marker!r}] 的节点类型无效：{node_type!r}，"
+                f"可选 {', '.join(sorted(valid_types))}"
+            )
     return RuleSet(
         decision_suffixes=_as_tuple(section, "decision_suffixes", DEFAULT_RULES.decision_suffixes),
         decision_keywords=_as_tuple(section, "decision_keywords", DEFAULT_RULES.decision_keywords),

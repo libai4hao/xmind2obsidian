@@ -66,9 +66,15 @@ def atomic_write_text(path: str | Path, content: str, *, overwrite: bool = False
 
     The final rename is atomic on the same volume, so an interrupted run never
     leaves a half-written Markdown file behind. Existing files are preserved
-    unless ``overwrite=True``; when preserved, a numbered copy is produced.
+    unless ``overwrite=True``; identical content is left in place, other
+    collisions produce a numbered copy.
     """
-    staged = stage_text(path, content, overwrite=overwrite)
+    target = Path(path)
+    if not overwrite and target.is_file():
+        with suppress(OSError, UnicodeDecodeError):
+            if target.read_bytes().decode("utf-8") == content:
+                return target
+    staged = stage_text(target, content, overwrite=overwrite)
     commit_staged([staged])
     return staged.target
 

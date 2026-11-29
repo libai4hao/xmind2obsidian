@@ -12,7 +12,7 @@ from xmind2obsidian import ConvertOptions, convert_file
 from xmind2obsidian.adapters import archive as archive_module
 from xmind2obsidian.adapters import parse_xmind
 from xmind2obsidian.cli import main
-from xmind2obsidian.core.errors import ParseError, UnsupportedFormatError
+from xmind2obsidian.core.errors import InvalidInputError, ParseError, UnsupportedFormatError
 from xmind2obsidian.core.graph_builder import build_sheet_graphs
 from xmind2obsidian.core.normalizer import Normalizer
 from xmind2obsidian.core.rule_engine import RuleEngine
@@ -476,3 +476,82 @@ def test_stage_text_reserves_a_free_name_under_concurrency(
 
     assert staged.target.name == "note (2).md"
     assert staged.target.read_text(encoding="utf-8") == ""  # reserved, not yet committed
+
+
+# ------------------------------------------- third-party patch (2026-11-29)
+
+STUB_XML = (
+    '<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0"><sheet id="x">'
+    '<title>S</title><topic id="t"><title>stub</title></topic></sheet></xmap-content>'
+)
+
+
+def test_content_json_wins_over_stub_content_xml(tmp_path: Path) -> None:
+    path = tmp_path / "a.xmind"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(
+            "content.json",
+            json.dumps([{"id": "s", "title": "S", "rootTopic": {"id": "r", "title": "real"}}]),
+        )
+        zf.writestr("content.xml", STUB_XML)
+    doc = parse_xmind(path)
+    assert doc.sheets[0].root.title == "real"
+    assert doc.source_format != "xmind8"
+
+
+def test_corrupt_json_falls_back_to_content_xml(tmp_path: Path) -> None:
+    path = tmp_path / "a.xmind"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("content.json", "{not json")
+        zf.writestr("content.xml", STUB_XML)
+    doc = parse_xmind(path)
+    assert doc.sheets[0].root.title == "stub"
+    assert doc.source_format == "xmind8"
+    assert any("回退" in warning for warning in doc.warnings)
+
+
+def test_obsidian_syntax_is_defused_outside_mermaid(tmp_path: Path) -> None:
+    root = {"id": "r", "title": "[[Secret]] #todo %%c", "notes": "a\n```\nb"}
+    path = write_zen_xmind(tmp_path / "a.xmind", [{"id": "s", "title": "S", "root": root}])
+    assert convert_file(path, tmp_path / "out", ConvertOptions()).success
+    text = (tmp_path / "out" / "a.md").read_text(encoding="utf-8")
+    body = text.split("### 节点 ID 映射", 1)[1]
+    assert "[[Secret]]" not in body
+    assert "#todo" not in body.replace("\\#todo", "")
+    assert "%%c" not in body.replace("\\%\\%c", "")
+    assert "\n  ```" not in body
+
+
+def test_identical_rerun_creates_no_duplicate(tmp_path: Path) -> None:
+    path = write_zen_xmind(
+        tmp_path / "a.xmind", [{"id": "s", "title": "S", "root": {"id": "r", "title": "x"}}]
+    )
+    for _ in range(3):
+        assert convert_file(path, tmp_path / "out", ConvertOptions()).success
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["a.md"]
+
+
+def test_invalid_marker_type_rejected(tmp_path: Path) -> None:
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[rules.marker_type_map]\n"p1" = "descision"\n', encoding="utf-8")
+    with pytest.raises(InvalidInputError):
+        load_config(cfg)
+
+
+def test_code_span_filename_keeps_plain_brackets(tmp_path: Path) -> None:
+    path = write_zen_xmind(
+        tmp_path / "a[b].xmind", [{"id": "s", "title": "S", "root": {"id": "r", "title": "x"}}]
+    )
+    assert convert_file(path, tmp_path / "out", ConvertOptions()).success
+    text = (tmp_path / "out" / "a[b].md").read_text(encoding="utf-8")
+    assert "`a[b].xmind`" in text
+    assert "- 原始文件：`a[b].xmind`" in text
+
+
+def test_identical_rerun_with_crlf_content(tmp_path: Path) -> None:
+    from xmind2obsidian.infrastructure.file_writer import atomic_write_text
+
+    target = tmp_path / "c.md"
+    for _ in range(3):
+        atomic_write_text(target, "a\r\nb\n")
+    assert [p.name for p in tmp_path.iterdir()] == ["c.md"]

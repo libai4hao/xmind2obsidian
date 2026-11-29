@@ -28,9 +28,21 @@ __all__ = [
 
 def _parse_with_builtin(file_path: Path) -> RawDocument:
     info = inspect_archive(file_path)
-    if info.has_content_xml:
-        return XMindLegacyAdapter().parse(file_path)
-    return XMindZenAdapter().parse(file_path)
+    # Newer XMind ships a stub content.xml next to the real content.json, so
+    # JSON wins whenever present; XML is only a fallback when JSON cannot parse.
+    if info.has_content_json:
+        try:
+            return XMindZenAdapter().parse(file_path)
+        except (UnsupportedFormatError, ParseError) as exc:
+            if not info.has_content_xml:
+                raise
+            document = XMindLegacyAdapter().parse(file_path)
+            document.warnings.append(
+                f"content.json 无法解析（{exc}），已回退 content.xml；"
+                "若该 XML 只是新版 XMind 的兼容占位，结果可能不完整"
+            )
+            return document
+    return XMindLegacyAdapter().parse(file_path)
 
 
 def parse_xmind(file_path: str | Path, *, backend: str = "auto") -> RawDocument:

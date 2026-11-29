@@ -74,7 +74,8 @@ class XMindLegacyAdapter(XMindParserAdapter):
     def detect_format(self, file_path: Path) -> str | None:
         self.validate(file_path)
         info = inspect_archive(file_path)
-        return SourceFormat.XMIND8.value if info.has_content_xml else None
+        is_legacy = info.has_content_xml and not info.has_content_json
+        return SourceFormat.XMIND8.value if is_legacy else None
 
     def parse(self, file_path: Path) -> RawDocument:
         self.validate(file_path)

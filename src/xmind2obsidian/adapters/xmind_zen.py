@@ -27,7 +27,7 @@ class XMindZenAdapter(XMindParserAdapter):
     def detect_format(self, file_path: Path) -> str | None:
         self.validate(file_path)
         info = inspect_archive(file_path)
-        if info.has_content_json and not info.has_content_xml:
+        if info.has_content_json:
             return info.source_format.value
         return None
 

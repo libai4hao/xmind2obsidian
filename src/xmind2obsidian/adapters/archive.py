@@ -110,7 +110,7 @@ def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
             f"{path.name} 已加密（XMind 密码保护），本工具无法读取，请先在 XMind 中导出"
         )
 
-    source_format = SourceFormat.XMIND8 if has_content_xml else _json_flavour(zf, names)
+    source_format = _json_flavour(zf, names) if has_content_json else SourceFormat.XMIND8
 
     return ArchiveInfo(
         path=str(path),

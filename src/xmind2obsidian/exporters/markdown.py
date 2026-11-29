@@ -81,14 +81,29 @@ def _escape_note(value: str) -> str:
     return "\n".join(lines)
 
 
+def _escape_inline(value: str, *, tags: bool = True) -> str:
+    """Defuse Obsidian/Markdown inline syntax in titles, cells and metadata.
+
+    Outside the Mermaid block, ``[[wikilinks]]``, ``#tags``, ``%%comments%%``
+    and backticks would become live vault objects. ``tags=False`` keeps ``#``
+    intact for URLs with fragments.
+    """
+    text = _escape_text(value)
+    text = text.replace("[", "\\[").replace("]", "\\]").replace("`", "\\`")
+    text = text.replace("%%", "\\%\\%")
+    if tags:
+        text = text.replace("#", "\\#")
+    return text
+
+
 def _heading(value: str) -> str:
-    return _escape_text(" ".join(value.split()))
+    return _escape_inline(" ".join(value.split()))
 
 
 def _cell(value: str | None) -> str:
     if value is None:
         return "-"
-    return _escape_text(" ".join(value.split())).replace("|", "\\|") or "-"
+    return _escape_inline(" ".join(value.split())).replace("|", "\\|") or "-"
 
 
 class MarkdownExporter(Exporter):
@@ -111,7 +126,7 @@ class MarkdownExporter(Exporter):
 
         lines.extend([f"# {_heading(stem)}", ""])
         lines.append(
-            f"> 由 xmind2obsidian 从 `{_heading(source_name)}` 转换生成，请勿直接反写原文件。"
+            f"> 由 xmind2obsidian 从 `{_escape_text(source_name)}` 转换生成，请勿直接反写原文件。"
         )
         lines.append("")
 
@@ -166,8 +181,8 @@ class MarkdownExporter(Exporter):
             lines.extend(["```mermaid", self.renderer.render(graph), "```", ""])
 
         lines.extend(["### 转换信息", ""])
-        lines.append(f"- 原始文件：`{_heading(source_name)}`")
-        lines.append(f"- Sheet：`{_heading(sheet.title)}`（{source_format}）")
+        lines.append(f"- 原始文件：`{_escape_text(source_name)}`")
+        lines.append(f"- Sheet：`{_escape_text(' '.join(sheet.title.split()))}`（{source_format}）")
         lines.append(f"- 节点数量：{sheet.node_count}")
         graph_nodes = sum(len(graph.nodes) for graph in graphs)
         merged = {merged_id for graph in graphs for merged_id in graph.merged_ids}
@@ -232,11 +247,11 @@ class MarkdownExporter(Exporter):
             if node.notes:
                 details.append("备注：" + _escape_note(node.notes).replace("\n", " "))
             if node.labels:
-                details.append("标签：" + _escape_text("、".join(node.labels)))
+                details.append("标签：" + _escape_inline("、".join(node.labels)))
             if node.markers:
-                details.append("标记：" + _escape_text("、".join(node.markers)))
+                details.append("标记：" + _escape_inline("、".join(node.markers)))
             if node.hyperlinks:
-                details.append("链接：" + _escape_text("、".join(node.hyperlinks)))
+                details.append("链接：" + _escape_inline("、".join(node.hyperlinks), tags=False))
             if details:
                 entries.append(f"- **条件标签 · {_heading(node.title)}**：" + "；".join(details))
         if not entries:
@@ -266,11 +281,11 @@ class MarkdownExporter(Exporter):
                 continue
             details: list[str] = []
             if node.labels:
-                details.append("标签：" + _escape_text("、".join(node.labels)))
+                details.append("标签：" + _escape_inline("、".join(node.labels)))
             if node.markers:
-                details.append("标记：" + _escape_text("、".join(node.markers)))
+                details.append("标记：" + _escape_inline("、".join(node.markers)))
             if node.hyperlinks:
-                details.append("链接：" + _escape_text("、".join(node.hyperlinks)))
+                details.append("链接：" + _escape_inline("、".join(node.hyperlinks), tags=False))
             if details:
                 items.append(
                     f"- **{ids[node.id]} · {_heading(node.title)}**：" + "；".join(details)

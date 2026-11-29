@@ -8,13 +8,13 @@
 
 | ZIP 条目 | 含义 | 处理 |
 |---|---|---|
-| `content.xml` | XMind 8 主体 | 按 XML 解析，优先级高于 JSON |
-| `content.json` | XMind Zen / 2020+ / 2026 主体 | 按 JSON 解析 |
+| `content.xml` | XMind 8 主体 | 按 XML 解析；仅在缺少 `content.json` 或 JSON 解析失败时使用 |
+| `content.json` | XMind Zen / 2020+ / 2026 主体 | 按 JSON 解析，优先于 XML（新版 XMind 会附带占位 `content.xml` 兼容旧版） |
 | `metadata.json` | 创建者版本等元数据 | 用于区分 Zen 与 2026（最佳努力） |
 | `manifest.json` | 新格式清单 | 检查加密标记 |
 | `META-INF/manifest.xml` | 旧格式清单 | 检查加密标记 |
 
-判定顺序：先看加密标记 → 再按 `content.xml` / `content.json` 选适配器。两者都没有时抛 `UnsupportedFormatError`。
+判定顺序：先看加密标记 → 优先 `content.json`，JSON 缺失或解析失败时回退 `content.xml`。两者都没有时抛 `UnsupportedFormatError`。
 ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口即拒绝。
 
 ## 2. XMind 8（content.xml）
