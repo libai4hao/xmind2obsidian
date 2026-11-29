@@ -56,7 +56,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
 | `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
 
-`topics[@type=detached|summary|boundary]` 不进入图，按类型汇总为警告。
+`children/topics` 中非 `attached` 的组（常见 `detached`）与 `children/summary`、`children/boundary` 不进入图，按类型汇总为警告；图片与附件不进入图，当前不检测。
 
 ## 3. XMind Zen / 2020+ / 2026（content.json）
 
@@ -105,6 +105,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 - Sheet 没有标题时使用 `Sheet <序号>` 并给出警告；节点文本为空时使用 `（无标题）`（可配置）。
 - 重复的 XMind 节点 ID 会告警，但不会覆盖已有映射；首个映射生效。
 - 关联关系端点不存在（ID 找不到）时丢弃该关系并记录警告，不会编造节点。
+- 超大 Sheet 按顶层分支拆图后，跨块的 Relationship 无法在单个 Mermaid 图中绘制，会在 Markdown 警告区、日志与报告中汇总说明；同一分块内的关系仍参与结构校验。
 - 备注、标签、标记、链接会去首尾空白、去重、丢弃空值。
 
 ## 5. 显式降级的内容
@@ -125,7 +126,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | topic / step | `["..."]` 矩形 | 默认 |
 | decision | `{"..."}` 菱形 | 标题以 `?`/`？` 结尾，或配置关键词 |
 | start / end | `(["..."])` 体育场 | 配置 `start_keywords` / `end_keywords` |
-| io | `[/"..." /]` 平行四边形 | 配置 `marker_type_map` |
+| io | `[/"..."/]` 平行四边形 | 配置 `marker_type_map` |
 | database | `[("...")]` 圆柱体 | 配置 `marker_type_map` |
 
 父子边为实线 `-->`；Relationship 为虚线 `-.->`，带标签时写作 `-.->|标签|`。

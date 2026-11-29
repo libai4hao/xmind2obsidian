@@ -4,7 +4,8 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-87%20passed%20%2F%201%20skipped-brightgreen)
+![CI](https://github.com/libai4hao/xmind2obsidian/actions/workflows/ci.yml/badge.svg)
+![Tests](https://img.shields.io/badge/tests-113%20passed%20%2F%201%20skipped-brightgreen)
 
 XMind 擅长表达层级，Obsidian 擅长把结构沉淀成可检索、可版本管理的笔记。这个工具负责中间那一步：
 读取 `.xmind`（XMind 8 / Zen / 2020+ / 2026），归一化成统一 IR，再生成一份可以直接放进 Vault 的 Markdown，
@@ -32,9 +33,9 @@ flowchart TD
 - **批量可靠**：单文件 / 目录 / 递归扫描；单个文件损坏不会中断整个批次。
 - **Obsidian 友好**：YAML front matter、按 Sheet 分节、Mermaid 代码块、节点 ID 映射表、备注与标签。
 - **安全**：默认不覆盖已有文件（冲突时生成 `name (2).md`），临时文件 + 原子替换，源文件只读。
-- **结构自检**：每个图在写出前都会与 IR 对比，节点丢失、父子边丢失、关联关系丢失会直接判定该文件失败，而不是悄悄产出残缺结果。
+- **结构自检**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、当前图内的关联关系丢失会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。
 - **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
-- **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端。
+- **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
 
 ## 安装
 
@@ -60,7 +61,7 @@ $env:PYTHONPATH = "src"
 python -m xmind2obsidian --version
 ```
 
-可选：安装 `xmindparser` 作为第二解析后端（遇到疑难文件时可用 `--backend xmindparser` 对比结果）。
+可选：安装 `xmindparser` 作为第二解析后端（实验性；遇到疑难文件时可用 `--backend xmindparser` 对比结果，不与内置后端等价）。
 
 ```powershell
 python -m pip install -e ".[xmindparser]"
@@ -126,6 +127,8 @@ converter: xmind2obsidian
 
 # 项目规划
 
+> 由 xmind2obsidian 从 `项目规划.xmind` 转换生成，请勿直接反写原文件。
+
 ## 项目流程
 
 ```mermaid
@@ -133,9 +136,19 @@ flowchart TD
     %% sheet: 项目流程 | nodes: 7 | edges: 7
 
     N0001["项目规划"]
+    N0002["需求分析"]
     N0003{"是否通过审核？"}
+    N0004["是"]
+    N0005["进入下一阶段"]
+    N0006["否"]
+    N0007["返回修改"]
 
     N0001 --> N0002
+    N0001 --> N0003
+    N0003 --> N0004
+    N0003 --> N0006
+    N0004 --> N0005
+    N0006 --> N0007
     N0002 -.->|前置| N0003
 ```
 
@@ -152,6 +165,20 @@ flowchart TD
 | Mermaid ID | XMind ID | 节点类型 | 文本 |
 |---|---|---|---|
 | N0001 | root-1 | topic | 项目规划 |
+| N0002 | t-1 | step | 需求分析 |
+| N0003 | t-2 | decision | 是否通过审核？ |
+| N0004 | t-2-1 | step | 是 |
+| N0005 | t-2-1-1 | step | 进入下一阶段 |
+| N0006 | t-2-2 | step | 否 |
+| N0007 | t-2-2-1 | step | 返回修改 |
+
+### 节点备注
+
+- **N0001 · 项目规划**：根节点备注
+
+### 节点附加信息
+
+- **N0001 · 项目规划**：标签：规划；标记：priority-1；链接：https://example.com/plan
 ````
 
 要点：
@@ -223,25 +250,39 @@ for failed in batch.failed_results():
 
 ## 配置
 
-`configs/default.toml` 是完整的默认配置，所有字段可省略：
+`configs/default.toml` 是仓库内完整的默认配置，所有字段可省略。
+注意：wheel 只打包 Python 包，不包含 `configs/default.toml`；用 pip 安装的用户如需示例配置，请从仓库复制，或以下面的内容为准。
 
 ```toml
 [convert]
-direction = "TD"
-mode = "tree"
-format = "md"
-overwrite = false
-include_timestamp = false   # 关闭以保持输出可复现
+direction = "TD"          # TD / TB / LR / RL / BT
+mode = "tree"             # tree 保留父子结构；flow 增强判断分支
+format = "md"             # md / mmd / both / json
+split_sheets = false      # 一个 Sheet 一个 Markdown
+preserve_subdirs = true   # 批量转换时保留源目录结构
+overwrite = false         # 默认不覆盖已有文件，冲突时生成 “name (2).md”
+recursive = false
+include_id_map = true     # 笔记内附 XMind ID -> Mermaid ID 映射表
+include_timestamp = false # 关闭以保持输出可复现
+split_large_sheets = true # 超过 max_nodes_per_graph 时按顶层分支拆图
 max_nodes_per_graph = 300
+empty_title_label = "（无标题）"
+backend = "auto"          # auto / builtin / xmindparser
+report = true
 
 [rules]
 decision_suffixes = ["?", "？"]
-condition_labels = ["是", "否", "yes", "no", "通过", "不通过", "成功", "失败"]
-start_keywords = []         # 需要时显式配置，例如 ["开始"]
+decision_keywords = []    # 默认关闭以免误判；例如 ["是否", "判断"]
+condition_labels = ["是", "否", "yes", "no", "通过", "不通过", "成功", "失败", "确认", "取消", "true", "false"]
+start_keywords = []       # 需要时显式配置，例如 ["开始"]
 end_keywords = []
+
+[rules.marker_type_map]
+# 例如 priority-1 = "decision"；留空表示不做标记映射
 
 [logging]
 level = "INFO"
+dir = ""                  # 留空使用输出目录下的 logs/
 ```
 
 CLI 显式传入的参数优先于配置文件；配置文件优先于内置默认值。
@@ -257,7 +298,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 明确不处理或降级的内容：
 
-- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图，必要时在警告中说明。
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。其中 Boundary、Summary、detached 检测到时会按类型汇总警告；图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
 - 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
 
@@ -266,8 +307,8 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 ## 稳定性与安全性
 
 - **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、换行 → `<br/>`、边标签中的 `|` → `#124;`。
-- **结构校验**：每个图写出前检查节点齐全、父子边齐全、关联关系齐全、边端点有效；不通过则该文件失败，不生成残缺笔记。
-- **原子写入**：同目录临时文件 + `os.replace`，中断不会留下半截文件；默认不覆盖，冲突自动编号。
+- **结构校验**：每个图写出前检查节点齐全、父子边齐全、当前图内的关联关系齐全、边端点有效；不通过则该文件失败，不生成残缺笔记。拆图后跨块的关联关系无法绘制时，会在 Markdown 警告区、日志和报告中说明。
+- **原子写入**：同目录临时文件 + `os.replace`，中断不会留下半截文件；进程崩溃可能遗留 `.*.tmp`，不会自动递归清理用户目录；默认不覆盖，冲突自动编号。
 - **批次隔离**：解析失败、加密、损坏、写入失败都只影响当前文件，报告里逐条记录。
 - **路径与文件名**：清洗 Windows 非法字符与保留名，超长标题截断，保留源目录结构。
 
@@ -277,6 +318,8 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 python -m pytest              # 单元 + 集成 + golden 回归
 python -m ruff check src tests
 python -m ruff format --check src tests
+python -m coverage run --branch -m pytest
+python -m coverage report     # 核心模块门槛 90%，可选后端不计入
 ```
 
 测试覆盖：两种容器解析、多 Sheet、加密/损坏/非 XMind、IR 唯一性与父子一致性、判断节点与 flow 重连、
@@ -323,7 +366,7 @@ xmind2obsidian/
 
 ## 参考
 
-- [xmindparser](https://github.com/tobyqin/xmindparser)：XMind 解析基础与交叉校验。
+- [xmindparser](https://github.com/tobyqin/xmindparser)：XMind 交叉校验参考实现（可选实验性后端，不是解析核心）。
 - [xmind2open](https://github.com/beccari/xmind2open)：多格式转换与 Mermaid 生成的对照实现。
 - [xmind2md](https://github.com/jellzone/xmind2md)：Markdown 转换及元信息处理参考。
 - [Mermaid flowchart 语法](https://mermaid.js.org/syntax/flowchart.html)：节点形状、连线与特殊字符。

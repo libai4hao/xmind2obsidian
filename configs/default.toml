@@ -33,3 +33,4 @@ end_keywords = []
 
 [logging]
 level = "INFO"
+dir = ""                  # 留空使用输出目录下的 logs/
