@@ -1,0 +1,334 @@
+# XMind2Obsidian
+
+把 XMind 思维导图转换成 **Obsidian 原生可渲染的 Mermaid 流程图笔记**。
+
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Tests](https://img.shields.io/badge/tests-87%20passed%20%2F%201%20skipped-brightgreen)
+
+XMind 擅长表达层级，Obsidian 擅长把结构沉淀成可检索、可版本管理的笔记。这个工具负责中间那一步：
+读取 `.xmind`（XMind 8 / Zen / 2020+ / 2026），归一化成统一 IR，再生成一份可以直接放进 Vault 的 Markdown，
+里面是 Mermaid `flowchart` 代码块，而不是静态图片。
+
+```mermaid
+flowchart TD
+    N0001["项目规划"]
+    N0002["需求分析"]
+    N0003{"是否通过审核？"}
+    N0004["进入下一阶段"]
+    N0005["返回修改"]
+    N0001 --> N0002
+    N0001 --> N0003
+    N0003 -->|是| N0004
+    N0003 -->|否| N0005
+```
+
+> 上图是 `--mode flow` 的输出示意：判断节点保留菱形，`是 / 否` 从子节点变成边的条件标签。
+
+## 特性
+
+- **格式覆盖**：XMind 8（`content.xml`）、XMind Zen / 2020+ / 2026（`content.json`），自动识别，无需手工指定版本。
+- **两种转换模式**：`tree` 完整保留父子结构；`flow` 在显式判断节点下把条件子节点合并为边标签。
+- **批量可靠**：单文件 / 目录 / 递归扫描；单个文件损坏不会中断整个批次。
+- **Obsidian 友好**：YAML front matter、按 Sheet 分节、Mermaid 代码块、节点 ID 映射表、备注与标签。
+- **安全**：默认不覆盖已有文件（冲突时生成 `name (2).md`），临时文件 + 原子替换，源文件只读。
+- **结构自检**：每个图在写出前都会与 IR 对比，节点丢失、父子边丢失、关联关系丢失会直接判定该文件失败，而不是悄悄产出残缺结果。
+- **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
+- **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端。
+
+## 安装
+
+要求 Python 3.11+。
+
+```powershell
+git clone https://github.com/libai4hao/xmind2obsidian.git
+cd xmind2obsidian
+python -m pip install -e .
+```
+
+或者用仓库自带脚本（Windows，PowerShell 5.1 / 7 均可）：
+
+```powershell
+.\scripts\install.ps1          # 创建 .venv 并安装开发依赖
+.\scripts\test.ps1             # ruff + pytest
+```
+
+不安装也可以直接运行：
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m xmind2obsidian --version
+```
+
+可选：安装 `xmindparser` 作为第二解析后端（遇到疑难文件时可用 `--backend xmindparser` 对比结果）。
+
+```powershell
+python -m pip install -e ".[xmindparser]"
+```
+
+## 快速开始
+
+```powershell
+# 单文件
+xmind2obsidian convert -i ".\input\项目规划.xmind" -o ".\vault\inbox"
+
+# 整个目录
+xmind2obsidian convert -i ".\input" -o ".\vault\inbox"
+
+# 递归子目录 + 流程语义增强 + 横向布局
+xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --recursive --mode flow --direction LR
+
+# 同时产出 Markdown 和独立 .mmd
+xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --format both
+
+# 只看解析结果，不写文件
+xmind2obsidian info ".\input\项目规划.xmind" --json
+```
+
+输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节。
+
+### 参数
+
+| 参数 | 作用 | 默认 |
+|---|---|---|
+| `-i, --input` | 输入文件或目录 | 必填 |
+| `-o, --output` | 输出目录 | 必填 |
+| `--recursive` | 递归扫描子目录 | `false` |
+| `--direction` | `TD` / `TB` / `LR` / `RL` / `BT` | `TD` |
+| `--mode` | `tree` / `flow` | `tree` |
+| `--format` | `md` / `mmd` / `both` / `json` | `md` |
+| `--split-sheets` | 一个 Sheet 输出一个 Markdown | `false` |
+| `--preserve-subdirs` | 保留源目录结构 | `true` |
+| `--overwrite` | 允许覆盖同名输出 | `false` |
+| `--id-map` | 附加 XMind → Mermaid 节点 ID 映射表 | `true` |
+| `--timestamp` | front matter 写入转换时间（关闭以保证可复现） | `false` |
+| `--split-large-sheets` | 超大 Sheet 按顶层分支拆图 | `true` |
+| `--max-nodes` | 单图节点上限 | `300` |
+| `--backend` | `auto` / `builtin` / `xmindparser` | `auto` |
+| `--report` | 生成 `conversion-report.json` | `true` |
+| `--config` | TOML 配置文件 | 无 |
+| `--log-dir` | 日志目录 | `<output>/logs` |
+
+退出码：`0` 全部成功，`1` 存在失败文件（失败详情见控制台、日志和报告），`2` 参数错误。
+
+## 输出示例
+
+````markdown
+---
+type: xmind-flowchart
+source: "项目规划.xmind"
+format: xmind8
+mode: tree
+direction: TD
+sheets: 1
+converter: xmind2obsidian
+---
+
+# 项目规划
+
+## 项目流程
+
+```mermaid
+flowchart TD
+    %% sheet: 项目流程 | nodes: 7 | edges: 7
+
+    N0001["项目规划"]
+    N0003{"是否通过审核？"}
+
+    N0001 --> N0002
+    N0002 -.->|前置| N0003
+```
+
+### 转换信息
+
+- 原始文件：`项目规划.xmind`
+- Sheet：`项目流程`（xmind8）
+- 节点数量：7
+- 关联关系：1
+- 转换模式：tree
+
+### 节点 ID 映射
+
+| Mermaid ID | XMind ID | 节点类型 | 文本 |
+|---|---|---|---|
+| N0001 | root-1 | topic | 项目规划 |
+````
+
+要点：
+
+- **Mermaid ID 与标题解耦**：统一使用 `N0001` 这类安全 ID，中文、重名、特殊字符、`end` 保留字都不会污染 ID。
+- **关联关系用虚线**：XMind 的 Relationship 渲染成 `-.->|标签|`，与父子边区分。
+- **可追溯**：front matter 记录来源与模式，映射表保留原始 XMind 节点 ID。
+- **可复现**：默认不写时间戳，同一输入重复转换得到字节一致的输出（回归测试覆盖）。
+
+## 转换原则：不把思维导图硬掰成流程图
+
+XMind 主要表达层级，流程图表达执行顺序、条件与分支。把每个父子关系都解释成 `A → B` 的先后步骤，
+会改变作者的原意。因此：
+
+| 模式 | 行为 | 适用 |
+|---|---|---|
+| `tree`（默认） | 父子关系 = 有向边，结构一一对应 | 保留原貌、做结构笔记 |
+| `flow` | 在**已判定为判断节点**的下面，把 `是/否/yes/no` 这类子节点合并为边标签 | 明确写了判断分支的流程 |
+
+默认规则保持克制：
+
+- 标题以 `?` / `？` 结尾 → 判断节点（菱形）。
+- **默认不推断开始/结束**：根节点不等于 `开始`，叶子也不等于 `完成`。需要时在配置里显式列出 `start_keywords` / `end_keywords`。
+- 条件标签只在 `flow` 模式下、且父节点是判断节点时才合并；没有子节点的 `是/否` 会保留为普通节点，避免生成没有终点的非法边。
+
+## 架构
+
+```
+输入层      .xmind 文件 / 目录 / 递归
+                │
+解析层      adapters/   XMind 8 content.xml
+            ├────────   XMind Zen/2020+/2026 content.json
+            └────────   xmindparser（可选后端）
+                │
+IR 层       core/       RawDocument → Normalizer → XMindDocument
+                │          （Sheet / TopicNode / Relationship / 备注 / 标签 / 标记）
+转换层      core/       RuleEngine（节点类型）→ GraphBuilder（节点+边）→ validation
+                │
+输出层      exporters/  Mermaid / Obsidian Markdown / JSON IR
+                │
+应用层      application + cli + infrastructure（扫描、原子写入、日志、报告）
+```
+
+关键约束：
+
+1. **解析器与渲染器必须分离**：exporter 只读 IR，不碰 XMind 原始字典。
+2. **IR 与输出格式分离**：新增 Graphviz / SVG / HTML 时不需要重写解析。
+3. **CLI 与 Python API 分离**：业务 API 不依赖 argparse，也不创建线程或后台服务。
+4. **不修改源文件**：转换全程只读 `.xmind`。
+
+## Python API
+
+```python
+from xmind2obsidian import ConvertOptions, convert_file, convert_directory
+
+options = ConvertOptions(direction="TD", mode="flow", output_format="md")
+
+result = convert_file("项目规划.xmind", "vault/inbox", options)
+print(result.success, result.outputs, result.nodes, result.warnings)
+
+batch = convert_directory("xmind", "vault/inbox", options, recursive=True)
+print(batch.total_files, batch.success_count, batch.failed_count)
+for failed in batch.failed_results():
+    print(failed.source, failed.error)
+```
+
+`FileResult` / `BatchResult` 都是结构化结果，包含状态、Sheet/节点/关联数量、输出文件、警告、错误与耗时；
+批量结果可直接 `to_dict()` 序列化，或交给 `write_json_report` 落盘。
+
+## 配置
+
+`configs/default.toml` 是完整的默认配置，所有字段可省略：
+
+```toml
+[convert]
+direction = "TD"
+mode = "tree"
+format = "md"
+overwrite = false
+include_timestamp = false   # 关闭以保持输出可复现
+max_nodes_per_graph = 300
+
+[rules]
+decision_suffixes = ["?", "？"]
+condition_labels = ["是", "否", "yes", "no", "通过", "不通过", "成功", "失败"]
+start_keywords = []         # 需要时显式配置，例如 ["开始"]
+end_keywords = []
+
+[logging]
+level = "INFO"
+```
+
+CLI 显式传入的参数优先于配置文件；配置文件优先于内置默认值。
+
+## 格式支持与边界
+
+| 容器 | 识别方式 | 支持 |
+|---|---|---|
+| XMind 8 | ZIP 内 `content.xml` | 主题层级、备注、标签、标记、超链接、Relationship |
+| XMind Zen / 2020+ | ZIP 内 `content.json` | 同上（JSON 结构） |
+| XMind 2026 | `content.json` + 元数据识别 | 同上（结构兼容，识别为最佳努力） |
+| 密码加密文件 | manifest 中的加密标记 | **不支持**，明确报错并跳过该文件 |
+
+明确不处理或降级的内容：
+
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图，必要时在警告中说明。
+- 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
+- 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
+
+详细的容器结构与字段映射见 [docs/xmind-formats.md](docs/xmind-formats.md)。
+
+## 稳定性与安全性
+
+- **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、换行 → `<br/>`、边标签中的 `|` → `#124;`。
+- **结构校验**：每个图写出前检查节点齐全、父子边齐全、关联关系齐全、边端点有效；不通过则该文件失败，不生成残缺笔记。
+- **原子写入**：同目录临时文件 + `os.replace`，中断不会留下半截文件；默认不覆盖，冲突自动编号。
+- **批次隔离**：解析失败、加密、损坏、写入失败都只影响当前文件，报告里逐条记录。
+- **路径与文件名**：清洗 Windows 非法字符与保留名，超长标题截断，保留源目录结构。
+
+## 测试与质量
+
+```powershell
+python -m pytest              # 单元 + 集成 + golden 回归
+python -m ruff check src tests
+python -m ruff format --check src tests
+```
+
+测试覆盖：两种容器解析、多 Sheet、加密/损坏/非 XMind、IR 唯一性与父子一致性、判断节点与 flow 重连、
+Mermaid 特殊字符、Markdown 结构与幂等、批处理隔离与覆盖策略、CLI 退出码、配置加载、结构校验负向用例，
+以及固定 golden 文件对比。测试用 `.xmind` 样本由 `tests/xmind_fixtures.py` 现场生成，仓库里不携带不可读的二进制黑盒。
+
+Mermaid CLI 可以作为额外语法校验手段，但它与 Obsidian 内置渲染器并非完全一致；最终以 Obsidian 打开为准。
+
+## 目录结构
+
+```
+xmind2obsidian/
+├── pyproject.toml
+├── configs/default.toml
+├── docs/xmind-formats.md
+├── examples/                 # 示例输入与产物
+├── scripts/                  # install / run / test / make_samples
+├── src/xmind2obsidian/
+│   ├── cli.py                # argparse 入口
+│   ├── application.py        # 单文件 / 批量 / 输出编排
+│   ├── core/                 # IR、normalizer、graph builder、rules、escaper、validation
+│   ├── adapters/             # XMind 8 / Zen / xmindparser
+│   ├── exporters/            # Mermaid / Markdown / JSON IR
+│   └── infrastructure/       # 扫描、原子写入、日志、配置、报告
+└── tests/                    # 夹具、单元测试、golden 回归
+```
+
+## 设计取舍
+
+- **为什么内置解析器是默认，而不是直接依赖 xmindparser？**
+  解析质量是本项目的核心，内置实现只依赖标准库、离线可用，并且能精确控制 ID、备注、Relationship 与降级策略；
+  `xmindparser` 通过同一套 adapter 接口接入，作为交叉校验和兜底，换解析库不影响渲染引擎。
+- **为什么配置用 TOML 而不是 YAML？**
+  `tomllib` 是 3.11 标准库，零额外依赖；YAML 需要 PyYAML，收益不足以抵消依赖成本。
+- **为什么不做 GUI / Obsidian 插件？**
+  V1 的瓶颈在解析完整性与 Mermaid 语义正确性，不在界面。CLI + 库形态已经覆盖批处理与自动化场景。
+
+## 路线图
+
+- P1：SVG / Graphviz exporter（复用同一 IR）。
+- P2：更细的图片与附件引用（生成旁挂资源，而不是丢弃）。
+- P3：可选 Mermaid CLI 语法校验开关。
+- 暂不做：XMind 反向写回、Obsidian 插件、云端服务。
+
+## 参考
+
+- [xmindparser](https://github.com/tobyqin/xmindparser)：XMind 解析基础与交叉校验。
+- [xmind2open](https://github.com/beccari/xmind2open)：多格式转换与 Mermaid 生成的对照实现。
+- [xmind2md](https://github.com/jellzone/xmind2md)：Markdown 转换及元信息处理参考。
+- [Mermaid flowchart 语法](https://mermaid.js.org/syntax/flowchart.html)：节点形状、连线与特殊字符。
+- [Obsidian 高级语法](https://help.obsidian.md/advanced-syntax)：代码块与嵌入方式。
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。

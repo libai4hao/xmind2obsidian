@@ -1,0 +1,132 @@
+# XMind 容器结构与字段映射
+
+本文记录解析器实际读取的字段，以及明确丢弃/降级的内容，便于排查“某节点为什么没出现”。
+
+## 1. 容器识别
+
+`.xmind` 本质是 ZIP。只读取中央目录与必要条目，不落盘解压。
+
+| ZIP 条目 | 含义 | 处理 |
+|---|---|---|
+| `content.xml` | XMind 8 主体 | 按 XML 解析，优先级高于 JSON |
+| `content.json` | XMind Zen / 2020+ / 2026 主体 | 按 JSON 解析 |
+| `metadata.json` | 创建者版本等元数据 | 用于区分 Zen 与 2026（最佳努力） |
+| `manifest.json` | 新格式清单 | 检查加密标记 |
+| `META-INF/manifest.xml` | 旧格式清单 | 检查加密标记 |
+
+判定顺序：先看加密标记 → 再按 `content.xml` / `content.json` 选适配器。两者都没有时抛 `UnsupportedFormatError`。
+ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口即拒绝。
+
+## 2. XMind 8（content.xml）
+
+结构（已省略命名空间）：
+
+```xml
+<xmap-content>
+  <sheet id="...">
+    <title>Sheet 标题</title>
+    <topic id="root">
+      <title>中心主题</title>
+      <notes><plain>纯文本备注</plain></notes>
+      <labels><label>标签</label></labels>
+      <marker-refs><marker-ref marker-id="priority-1"/></marker-refs>
+      <extensions>
+        <extension provider="org.xmind.ui.hyperlink"><content>https://...</content></extension>
+      </extensions>
+      <children>
+        <topics type="attached">
+          <topic id="child">...</topic>
+        </topics>
+      </children>
+    </topic>
+    <relationships>
+      <relationship id="..." end1="child" end2="other"><title>关系标签</title></relationship>
+    </relationships>
+  </sheet>
+</xmap-content>
+```
+
+| IR 字段 | XMind 8 来源 |
+|---|---|
+| `TopicNode.title` | `topic/title` 的文本 |
+| `TopicNode.notes` | `topic/notes/plain`，缺失时退回 `notes/html` 文本 |
+| `labels` | `topic/labels/label` |
+| `markers` | `topic/marker-refs/marker-ref@marker-id` |
+| `hyperlinks` | `topic@href` 与 `extensions/extension` 中 provider 含 hyperlink 的 `content` |
+| `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
+| `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
+
+`topics[@type=detached|summary|boundary]` 不进入图，按类型汇总为警告。
+
+## 3. XMind Zen / 2020+ / 2026（content.json）
+
+顶层是 Sheet 数组：
+
+```json
+[
+  {
+    "id": "sheet-1",
+    "class": "sheet",
+    "title": "项目流程",
+    "rootTopic": {
+      "id": "root",
+      "class": "topic",
+      "title": "中心主题",
+      "notes": {"plain": {"content": "备注"}},
+      "labels": ["标签"],
+      "markers": [{"markerId": "priority-1"}],
+      "href": "https://...",
+      "children": {"attached": [{"id": "c1", "title": "子主题"}]}
+    },
+    "relationships": [
+      {"id": "r1", "end1Id": "root", "end2Id": "c1", "title": "关联"}
+    ]
+  }
+]
+```
+
+| IR 字段 | JSON 来源 |
+|---|---|
+| `title` | `title` |
+| `source_id` | `id` |
+| `notes` | `notes.plain.content`；否则 `notes.html.content` 去标签 |
+| `labels` | `labels` |
+| `markers` | `markers[].markerId`（也兼容纯字符串数组） |
+| `hyperlinks` | `href` 或 `hyperlink.url` |
+| `children` | `children.attached` |
+| `Relationship` | `relationships[].end1Id` / `end2Id` / `title`（兼容 `end1` / `end2`） |
+
+`children.detached`、`children.summary` 不进入图，按类型汇总警告。
+`content.json` 无法按 UTF-8 JSON 解析时抛 `ParseError`，提示可能加密或损坏。
+
+## 4. 归一化规则
+
+- 节点 ID 由 normalizer 统一分配（`n0001`…），跨 Sheet 唯一；`source_id` 保留 XMind 原 ID 供追溯。
+- Sheet 没有标题时使用 `Sheet <序号>` 并给出警告；节点文本为空时使用 `（无标题）`（可配置）。
+- 重复的 XMind 节点 ID 会告警，但不会覆盖已有映射；首个映射生效。
+- 关联关系端点不存在（ID 找不到）时丢弃该关系并记录警告，不会编造节点。
+- 备注、标签、标记、链接会去首尾空白、去重、丢弃空值。
+
+## 5. 显式降级的内容
+
+| 内容 | 处理 | 原因 |
+|---|---|---|
+| 图片 / 附件 | 不进入图 | 首版不引入资源目录与相对链接管理 |
+| Boundary / Summary | 不进入图 | 属于视觉分组，不是流程节点 |
+| 自由主题（detached） | 不进入图，警告 | 与主树没有父子关系，强行连边会改变语义 |
+| 富文本备注 | 转纯文本 | 保证 Markdown 稳定、可 diff |
+| 加密文件 | 报错跳过 | 无法读取内容，不能假装成功 |
+| 超大 Sheet | 按顶层分支拆块 | 单图数百节点在 Obsidian 中几乎不可读 |
+
+## 6. 与 Mermaid 的映射
+
+| IR 节点类型 | Mermaid 形状 | 触发方式 |
+|---|---|---|
+| topic / step | `["..."]` 矩形 | 默认 |
+| decision | `{"..."}` 菱形 | 标题以 `?`/`？` 结尾，或配置关键词 |
+| start / end | `(["..."])` 体育场 | 配置 `start_keywords` / `end_keywords` |
+| io | `[/"..." /]` 平行四边形 | 配置 `marker_type_map` |
+| database | `[("...")]` 圆柱体 | 配置 `marker_type_map` |
+
+父子边为实线 `-->`；Relationship 为虚线 `-.->`，带标签时写作 `-.->|标签|`。
+`flow` 模式会把判断节点下的条件子节点合并成 `-->|是|` / `-->|否|`，且只为有子节点的条件节点合并。
