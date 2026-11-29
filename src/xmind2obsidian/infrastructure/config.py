@@ -1,0 +1,96 @@
+"""TOML configuration loading (stdlib ``tomllib``, no PyYAML dependency)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..core.errors import InputNotFoundError, InvalidInputError
+from ..core.options import ConvertOptions
+from ..core.rule_engine import DEFAULT_RULES, RuleSet
+
+
+@dataclass(slots=True)
+class AppConfig:
+    options: ConvertOptions
+    log_level: str = "INFO"
+    log_dir: str | None = None
+
+
+_DEFAULTS = ConvertOptions()
+
+
+def load_config(path: str | Path) -> AppConfig:
+    config_path = Path(path)
+    if not config_path.exists():
+        raise InputNotFoundError(f"配置文件不存在：{config_path}")
+    try:
+        raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise InvalidInputError(f"配置文件不是有效 TOML：{config_path}（{exc}）") from exc
+
+    convert = raw.get("convert", {})
+    logging_section = raw.get("logging", {})
+
+    options = ConvertOptions(
+        direction=str(convert.get("direction", _DEFAULTS.direction)),
+        mode=str(convert.get("mode", _DEFAULTS.mode)),
+        output_format=str(convert.get("format", _DEFAULTS.output_format)),
+        split_sheets=_as_bool(convert, "split_sheets", _DEFAULTS.split_sheets),
+        preserve_subdirs=_as_bool(convert, "preserve_subdirs", _DEFAULTS.preserve_subdirs),
+        overwrite=_as_bool(convert, "overwrite", _DEFAULTS.overwrite),
+        recursive=_as_bool(convert, "recursive", _DEFAULTS.recursive),
+        include_id_map=_as_bool(convert, "include_id_map", _DEFAULTS.include_id_map),
+        include_timestamp=_as_bool(convert, "include_timestamp", _DEFAULTS.include_timestamp),
+        split_large_sheets=_as_bool(convert, "split_large_sheets", _DEFAULTS.split_large_sheets),
+        max_nodes_per_graph=_as_int(convert, "max_nodes_per_graph", _DEFAULTS.max_nodes_per_graph),
+        empty_title_label=str(convert.get("empty_title_label", _DEFAULTS.empty_title_label)),
+        backend=str(convert.get("backend", _DEFAULTS.backend)),
+        report=_as_bool(convert, "report", _DEFAULTS.report),
+        rules=_parse_rules(raw.get("rules", {})),
+    )
+    options.validate()
+
+    return AppConfig(
+        options=options,
+        log_level=str(logging_section.get("level", "INFO")),
+        log_dir=str(logging_section["dir"]) if logging_section.get("dir") else None,
+    )
+
+
+def _parse_rules(section: dict) -> RuleSet:
+    if not section:
+        return DEFAULT_RULES
+    marker_map = section.get("marker_type_map") or {}
+    if not isinstance(marker_map, dict):
+        raise InvalidInputError("rules.marker_type_map 必须是表（字典）")
+    return RuleSet(
+        decision_suffixes=_as_tuple(section, "decision_suffixes", DEFAULT_RULES.decision_suffixes),
+        decision_keywords=_as_tuple(section, "decision_keywords", DEFAULT_RULES.decision_keywords),
+        condition_labels=_as_tuple(section, "condition_labels", DEFAULT_RULES.condition_labels),
+        start_keywords=_as_tuple(section, "start_keywords", DEFAULT_RULES.start_keywords),
+        end_keywords=_as_tuple(section, "end_keywords", DEFAULT_RULES.end_keywords),
+        marker_type_map={str(key): str(value) for key, value in marker_map.items()},
+    )
+
+
+def _as_tuple(section: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    value = section.get(key, default)
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) for item in value):
+        raise InvalidInputError(f"rules.{key} 必须是字符串数组")
+    return tuple(value)
+
+
+def _as_bool(section: dict, key: str, default: bool) -> bool:
+    value = section.get(key, default)
+    if not isinstance(value, bool):
+        raise InvalidInputError(f"convert.{key} 必须是 true / false")
+    return value
+
+
+def _as_int(section: dict, key: str, default: int) -> int:
+    value = section.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidInputError(f"convert.{key} 必须是整数")
+    return value

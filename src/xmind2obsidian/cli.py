@@ -1,0 +1,229 @@
+"""Command line interface.
+
+``convert`` is the only command most users need; ``info`` is the debugging
+companion that tells you what the parser sees before rendering anything.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from . import __version__
+from .adapters import parse_xmind
+from .application import convert_path
+from .core.options import (
+    VALID_BACKENDS,
+    VALID_DIRECTIONS,
+    VALID_FORMATS,
+    VALID_MODES,
+    ConvertOptions,
+)
+from .core.rule_engine import RuleEngine
+from .infrastructure.config import load_config
+from .infrastructure.logger import configure_logging
+from .infrastructure.report import write_json_report
+
+REPORT_NAME = "conversion-report.json"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="xmind2obsidian",
+        description="把 XMind 思维导图转换为 Obsidian 可直接渲染的 Mermaid 流程图笔记。",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command")
+
+    convert = subparsers.add_parser("convert", help="转换 .xmind 文件或目录")
+    convert.add_argument("-i", "--input", required=True, type=Path, help="输入文件或目录")
+    convert.add_argument("-o", "--output", required=True, type=Path, help="输出目录")
+    convert.add_argument("--direction", choices=VALID_DIRECTIONS, help="图方向（默认 TD）")
+    convert.add_argument("--mode", choices=VALID_MODES, help="tree 保留结构 / flow 增强判断分支")
+    convert.add_argument("--format", choices=VALID_FORMATS, help="md / mmd / both / json")
+    convert.add_argument(
+        "--recursive",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="递归扫描子目录",
+    )
+    convert.add_argument(
+        "--split-sheets",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="一个 Sheet 输出一个文件",
+    )
+    convert.add_argument(
+        "--preserve-subdirs",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="保留源目录结构",
+    )
+    convert.add_argument(
+        "--overwrite",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="允许覆盖同名输出",
+    )
+    convert.add_argument(
+        "--id-map",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="在笔记内附加节点 ID 映射表",
+    )
+    convert.add_argument(
+        "--timestamp",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="在 front matter 写入转换时间（默认关闭以保证可复现）",
+    )
+    convert.add_argument(
+        "--split-large-sheets",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="超大 Sheet 按顶层分支拆图",
+    )
+    convert.add_argument("--max-nodes", type=int, help="单图节点上限（默认 300）")
+    convert.add_argument("--backend", choices=VALID_BACKENDS, help="解析后端")
+    convert.add_argument(
+        "--report",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="生成 conversion-report.json",
+    )
+    convert.add_argument("--config", type=Path, help="TOML 配置文件")
+    convert.add_argument("--log-dir", type=Path, help="日志目录（默认 <output>/logs）")
+    convert.add_argument("--log-level", help="DEBUG / INFO / WARNING / ERROR")
+    convert.add_argument("--quiet", action="store_true", help="不在控制台输出日志")
+
+    info = subparsers.add_parser("info", help="只解析、不渲染，打印结构摘要")
+    info.add_argument("input", type=Path, help=".xmind 文件")
+    info.add_argument("--json", action="store_true", help="以 JSON 输出摘要")
+    info.add_argument("--backend", choices=VALID_BACKENDS, default="auto")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command is None:
+        parser.print_help()
+        return 2
+    if args.command == "info":
+        return _run_info(args)
+    return _run_convert(args)
+
+
+def _run_convert(args: argparse.Namespace) -> int:
+    options = ConvertOptions()
+    log_level = "INFO"
+    log_dir: Path | None = None
+
+    if args.config:
+        loaded = load_config(args.config)
+        options = loaded.options
+        log_level = loaded.log_level
+        if loaded.log_dir:
+            log_dir = Path(loaded.log_dir)
+
+    options = _overlay(options, args)
+    options.validate()
+
+    target_log_dir = args.log_dir or log_dir or (args.output / "logs")
+    configure_logging(
+        log_file=target_log_dir / "conversion.log",
+        level=args.log_level or log_level,
+        quiet=args.quiet,
+    )
+
+    batch = convert_path(args.input, args.output, options)
+
+    if options.report:
+        report_path = write_json_report(batch, args.output / REPORT_NAME)
+        print(f"报告：{report_path}")
+
+    print(f"共 {batch.total_files} 个文件：成功 {batch.success_count}，失败 {batch.failed_count}")
+    for result in batch.results:
+        name = Path(result.source).name
+        if result.success:
+            outputs = "、".join(result.outputs) if result.outputs else "（无输出）"
+            print(f"  [OK] {name} → {outputs}")
+        else:
+            print(f"  [FAIL] {name}：{result.error}")
+    for warning in batch.warnings:
+        print(f"  提示：{warning}")
+
+    return 0 if batch.failed_count == 0 else 1
+
+
+def _run_info(args: argparse.Namespace) -> int:
+    raw = parse_xmind(args.input, backend=args.backend)
+    engine = RuleEngine()
+    summary = {
+        "source": args.input.name,
+        "format": raw.source_format,
+        "sheets": [
+            {
+                "title": sheet.title,
+                "source_id": sheet.source_id,
+                "nodes": _count_nodes(sheet.root),
+                "relationships": len(sheet.relationships),
+                "decisions": _count_decisions(sheet.root, engine),
+            }
+            for sheet in raw.sheets
+        ],
+        "warnings": raw.warnings,
+    }
+
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"文件：{summary['source']}")
+    print(f"格式：{summary['format']}")
+    for index, sheet in enumerate(summary["sheets"], start=1):
+        print(
+            f"  Sheet {index}：{sheet['title']}（节点 {sheet['nodes']}，"
+            f"关联 {sheet['relationships']}，判断节点 {sheet['decisions']}）"
+        )
+    for warning in summary["warnings"]:
+        print(f"  警告：{warning}")
+    return 0
+
+
+def _count_nodes(topic) -> int:
+    return 1 + sum(_count_nodes(child) for child in topic.children)
+
+
+def _count_decisions(topic, engine: RuleEngine) -> int:
+    is_decision = (
+        engine.classify(topic.title, is_root=True, markers=topic.markers).value == "decision"
+    )
+    own = 1 if is_decision else 0
+    return own + sum(_count_decisions(child, engine) for child in topic.children)
+
+
+def _overlay(options: ConvertOptions, args: argparse.Namespace) -> ConvertOptions:
+    """Apply explicit CLI flags on top of defaults / config file."""
+    pairs = [
+        ("direction", "direction"),
+        ("mode", "mode"),
+        ("format", "output_format"),
+        ("recursive", "recursive"),
+        ("split_sheets", "split_sheets"),
+        ("preserve_subdirs", "preserve_subdirs"),
+        ("overwrite", "overwrite"),
+        ("id_map", "include_id_map"),
+        ("timestamp", "include_timestamp"),
+        ("split_large_sheets", "split_large_sheets"),
+        ("max_nodes", "max_nodes_per_graph"),
+        ("backend", "backend"),
+        ("report", "report"),
+    ]
+    for argument, attribute in pairs:
+        value = getattr(args, argument, None)
+        if value is not None:
+            setattr(options, attribute, value)
+    return options
