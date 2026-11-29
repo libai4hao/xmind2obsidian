@@ -50,7 +50,9 @@ def parse_xmind(file_path: str | Path, *, backend: str = "auto") -> RawDocument:
 
     try:
         return _parse_with_builtin(path)
-    except (UnsupportedFormatError, ParseError, CorruptedFileError):
+    except (UnsupportedFormatError, ParseError, CorruptedFileError) as exc:
+        if not getattr(exc, "fallback_allowed", False):
+            raise
         lib = XMindParserLibAdapter()
         if not lib.available():
             raise

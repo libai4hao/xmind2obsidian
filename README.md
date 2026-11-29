@@ -364,7 +364,8 @@ xmind2obsidian/
 
 - **为什么内置解析器是默认，而不是直接依赖 xmindparser？**
   解析质量是本项目的核心，内置实现只依赖标准库、离线可用，并且能精确控制 ID、备注、Relationship 与降级策略；
-  `xmindparser` 通过同一套 adapter 接口接入，作为交叉校验和兜底，换解析库不影响渲染引擎。
+  `xmindparser` 通过同一套 adapter 接口接入，作为交叉校验。`auto` 只在容器可读、内置解析器无法解释内容时回退；
+  损坏、加密、缺少 content、以及带 DTD/实体声明的文件一律直接报错，不交给第三方解析器。
 - **为什么配置用 TOML 而不是 YAML？**
   `tomllib` 是 3.11 标准库，零额外依赖；YAML 需要 PyYAML，收益不足以抵消依赖成本。
 - **为什么不做 GUI / Obsidian 插件？**

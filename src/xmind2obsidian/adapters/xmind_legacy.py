@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.parsers import expat
 
-from ..core.errors import ParseError, UnsupportedFormatError
+from ..core.errors import ParseError, UnsafeContentError, UnsupportedFormatError
 from ..core.models import SourceFormat
 from .archive import inspect_archive, inspect_zip, open_archive, read_entry
 from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
@@ -87,7 +87,7 @@ class XMindLegacyAdapter(XMindParserAdapter):
             payload = read_entry(zf, "content.xml")
 
         if contains_doctype(payload):
-            raise ParseError(
+            raise UnsafeContentError(
                 f"{file_path.name} 的 content.xml 包含 DTD/实体声明，出于安全考虑拒绝解析"
             )
 

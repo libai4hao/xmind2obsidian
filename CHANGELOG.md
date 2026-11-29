@@ -12,7 +12,7 @@
 - 两阶段写入：同批次先全部写临时文件，再逐个提交；覆盖前备份原文件，任一提交失败整体回滚。
 - XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数。
 - XMind Zen 的 topic 级 `boundaries` 统计。
-- 回归用例：`tests/test_review_fixes.py` 新增 28 个用例，覆盖同名输出、回滚、Mermaid 语法、备注转义、XMind 8 统计、DTD、扫描与退出码；另加 README 示例回归和 `xmindparser` 适配器用例（全套 147 passed / 1 skipped）。
+- 回归用例：`tests/test_review_fixes.py` 新增 28 个用例，覆盖同名输出、回滚、Mermaid 语法、备注转义、XMind 8 统计、DTD、扫描与退出码；另加 README 示例回归和 `xmindparser` 适配器用例（全套 148 passed / 1 skipped）。
 - 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
 - `inspect_zip()`：单文件解析只打开一次 zip，适配器在同一句柄内完成格式探测与读取。
 - CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）与 `windows` 任务；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
@@ -28,6 +28,8 @@
 
 - Mermaid 标签中的反引号转义为 `#96;`；边标签统一写成 `|"..."|`，含 `(`、`{` 时不再 `Parse error`。
 - `&` 只在会形成实体时才转义，已转义的 `&amp;` / `&#38;` / `&#x26;` 不再二次转义。
+- `auto` 后端不再吞掉完整性/安全错误：损坏、加密、缺少 content、DTD/实体声明直接报错，只有“容器可读但内容无法解释”的 `ParseError` 才尝试 `xmindparser` 回退；DTD 改用独立异常类型，避免第三方解析器绕过限制。
+- 按真实 `xmindparser` 的输出修正子节点取值（子主题存放在 `topics` 键下），并在安装了该库时回归验证真实后端的层级结构。
 - XMind 8 的 DTD 检测改用 expat `StartDoctypeDeclHandler`，UTF-16 编码的 `<!DOCTYPE ...>` 也能拒绝；CDATA 中的 `<!DOCTYPE` 文本不再误杀。
 - manifest / metadata 读取套用 5 MB 上限，超大条目提前拒绝。
 - 多格式输出失败时结果只报实际落盘的文件（`outputs=[]`），不再列出已回滚的路径。

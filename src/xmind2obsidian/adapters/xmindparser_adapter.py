@@ -102,7 +102,12 @@ class XMindParserLibAdapter(XMindParserAdapter):
         while stack:
             current_data, parent = stack.pop()
             self._count_ignored(current_data, ignored)
-            children = current_data.get("topic") or current_data.get("children") or []
+            children = (
+                current_data.get("topics")
+                or current_data.get("topic")
+                or current_data.get("children")
+                or []
+            )
             attached = (children.get("attached") or []) if isinstance(children, dict) else children
             pending: list[tuple[dict[str, Any], RawTopic]] = []
             if isinstance(attached, list):

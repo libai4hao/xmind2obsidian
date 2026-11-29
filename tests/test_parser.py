@@ -195,6 +195,22 @@ def test_legacy_dtd_entity_is_rejected(tmp_path: Path) -> None:
         parse_xmind(file)
 
 
+def test_auto_never_falls_back_for_dtd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = tmp_path / "entity.xmind"
+    payload = '<!DOCTYPE content [<!ENTITY a "0123456789">]><content/>'
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.xml", payload)
+
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    def refuse(self: XMindParserLibAdapter, path: Path) -> None:
+        raise AssertionError("DTD 文件不应交给第三方解析器")
+
+    monkeypatch.setattr(XMindParserLibAdapter, "parse", refuse)
+    with pytest.raises(ParseError, match="DTD|实体"):
+        parse_xmind(file)
+
+
 def test_missing_input_raises(legacy_file: Path) -> None:
     with pytest.raises(InputNotFoundError):
         parse_xmind(legacy_file.with_name("missing.xmind"))
@@ -230,7 +246,13 @@ def test_xmindparser_backend_requires_installation(legacy_file: Path) -> None:
 @pytest.mark.skipif(not XMindParserLibAdapter.available(), reason="未安装 xmindparser")
 def test_xmindparser_backend_parses(legacy_file: Path) -> None:
     document = parse_xmind(legacy_file, backend="xmindparser")
-    assert document.sheets[0].root.title == PROJECT_ROOT["title"]
+    sheet = document.sheets[0]
+    assert sheet.root.title == PROJECT_ROOT["title"]
+    assert [child.title for child in sheet.root.children] == [
+        child["title"] for child in PROJECT_ROOT["children"]
+    ]
+    decision = sheet.root.children[1]
+    assert [child.title for child in decision.children] == ["是", "否"]
 
 
 def test_xmindparser_adapter_with_fake_library(

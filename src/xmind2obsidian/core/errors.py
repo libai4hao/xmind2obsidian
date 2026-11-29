@@ -23,13 +23,25 @@ class InvalidInputError(XMind2ObsidianError):
 class CorruptedFileError(XMind2ObsidianError):
     """The file is not a readable XMind archive."""
 
+    fallback_allowed = False
+
 
 class UnsupportedFormatError(XMind2ObsidianError):
     """The archive is readable but uses an unsupported or encrypted layout."""
 
+    fallback_allowed = False
+
 
 class ParseError(XMind2ObsidianError):
     """The archive layout is known but its content cannot be interpreted."""
+
+    fallback_allowed = True
+
+
+class UnsafeContentError(ParseError):
+    """The archive declares DTD/entities; never hand it to a third-party parser."""
+
+    fallback_allowed = False
 
 
 class GraphValidationError(XMind2ObsidianError):
