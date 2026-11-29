@@ -6,14 +6,21 @@
 
 处理第三方补丁复核中发现的问题，按“先保数据、再保语法、后补统计”的顺序落地。
 
+### Fixed
+
+- `overwrite=true` 重跑不再递增编号副本：同名冲突时，内容未变的已有编号文件被复用，用户已有的其他编号文件仍不会被覆盖。
+- `.mmd` 输出一个文件只含一张图：Sheet 被按顶层分支拆分时，每个分支单独输出 `<name> - <分支>.mmd`。
+- XMind 8 加密检测改为识别 `manifest.xml` 中的 `encryption-data` 元素，不再因附件路径含 “encryption” 而误判为加密。
+- `manifest.json` 的加密检测改为任意层级的 `encryption-data` 键查找：标记嵌在 `file-entries` 之下时也能识别，附件名含 “encryption” 同样不会误判。
+
 ### Added
 
 - 批次级输出路径分配：同一 Sheet 内、同一文件的多 Sheet、以及同批不同目录的源文件，输出重名时统一编号并写入警告（`输出文件名冲突，X 已改用 Y`），不再出现两条路径相同、后写覆盖先写。
 - 单文件多产物两阶段写入：先写临时文件，再逐个提交；覆盖前备份原文件，该源文件任一产物提交失败即回滚其已覆盖产物。批次仍逐文件提交，不承诺跨文件事务。
-- 启用报告时预留 `conversion-report.json`，JSON IR 等同名产物自动顺延编号，不再相互覆盖；连续重跑保持同一编号产物（默认复用内容一致文件，`overwrite=true` 覆盖该编号文件），不继续递增副本。
+- 启用报告时预留 `conversion-report.json`，JSON IR 等同名产物自动顺延编号，不再相互覆盖；连续重跑保持同一编号产物（内容一致的已有编号文件直接复用，不再新增副本）。
 - XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数；XMind Zen 的 topic 级 `boundaries` 也纳入统计。
 - 归档资源预算：压缩包最大 512 MiB、最多 10000 个条目、解压后总计最大 1 GiB、单条目最大 64 MiB；大于 1 MiB 的条目还受 1000 倍压缩比上限约束。
-- 回归用例覆盖同名输出、单文件回滚、图结构与关系校验、Mermaid/Obsidian 语法、配置边界、解析告警、DTD、归档预算、扫描、日志与退出码；另含 README 示例、真实 `xmindparser` 适配器和 Windows 文件名预算回归。当前完整套件为 187 passed / 1 skipped，分支覆盖率 91%。
+- 回归用例覆盖同名输出、单文件回滚、图结构与关系校验、Mermaid/Obsidian 语法、配置边界、解析告警、DTD、归档预算、扫描、日志与退出码；另含 README 示例、真实 `xmindparser` 适配器和 Windows 文件名预算回归。当前完整套件为 202 passed / 1 skipped，分支覆盖率 91%。
 - 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
 - CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）与 `windows` 任务；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
 
@@ -22,7 +29,7 @@
 - 扫描目录时跳过 `._*`、`~$*`、`__MACOSX` 等系统噪声文件，避免生成无意义的失败记录。
 - 格式识别只认显式版本字段（`version` / `appVersion` / `creator.version`），metadata 中的文件名不再把 XMind 8 误判成 2026。
 - 输入目录不含 `.xmind` 时 CLI 打印错误并返回 `2`，与“参数错误”保持一致。
-- 备注转义补齐块级风险：`---` / `===` 行、行首 `|`、`*` / `_` 均转义，避免备注被解析成 setext 标题、表格或强调。
+- 备注转义补齐块级风险：`---` / `===` 行、行首 `|`、`*` 与仅由 `_` 组成的规则行均转义，避免备注被解析成 setext 标题、表格或强调（行内 `_强调_` 不属于块级风险，保持原样）。
 - Zen 与 `xmindparser` 适配器对非法的 labels / relationships 容器及缺失端点给出汇总告警，不再静默丢弃异常项。
 - 默认规则集按实例深拷贝，避免调用方修改一个 `RuleEngine` / `ConvertOptions` 后污染后续实例。
 - 输出文件名同时按 Unicode 码点、UTF-8 字节与 UTF-16 单元预算截断，降低 Windows 路径超限风险。

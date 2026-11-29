@@ -84,7 +84,13 @@ class OutputAllocator:
         self._used[self._key(base)] = base
         return True
 
-    def _find_identical(self, path: Path, content: str) -> Path | None:
+    def claimed(self, path: Path) -> bool:
+        """True when ``path`` is already taken by an output of this run."""
+        key = self._key(Path(path))
+        return key in self._used or key in self._reserved
+
+    def find_identical(self, path: Path, content: str) -> Path | None:
+        """Find ``path`` or a numbered sibling that already holds ``content``."""
         base = Path(path)
         if self.reuse_identical(base, content):
             return base
@@ -154,7 +160,12 @@ def convert_file(
         allocated: list[tuple[Path, str]] = []
         reused: list[Path] = []
         for path, content in plans:
-            identical = owner._find_identical(path, content) if not opts.overwrite else None
+            # Without overwrite, identical files are reused. With overwrite, the plain
+            # name is simply rewritten; only a name clash inside this run falls back
+            # to numbered siblings, and an unchanged sibling is reused as well, so
+            # re-running the same input does not keep minting "(3)", "(4)", ...
+            reuse = not opts.overwrite or owner.claimed(path)
+            identical = owner.find_identical(path, content) if reuse else None
             if identical is not None:
                 reused.append(identical)
                 continue
@@ -321,11 +332,19 @@ def _render_outputs(
         multi_sheet = len(document.sheets) > 1
         for index, sheet in enumerate(document.sheets, start=1):
             blocks = graphs_by_sheet[sheet.id]
-            text = "\n\n".join(renderer.render(graph) for graph in blocks).rstrip() + "\n"
             suffix = ""
             if multi_sheet:
                 suffix = " - " + sanitize_filename(sheet.title, fallback=f"sheet {index}")
-            plans.append((output_root / f"{stem}{suffix}.mmd", text))
+            # A .mmd file holds exactly one diagram: a sheet split into several
+            # branch graphs becomes one file per graph.
+            for block_index, graph in enumerate(blocks, start=1):
+                block_suffix = ""
+                if len(blocks) > 1:
+                    block_suffix = " - " + sanitize_filename(
+                        graph.block_title, fallback=f"branch {block_index}"
+                    )
+                text = renderer.render(graph).rstrip() + "\n"
+                plans.append((output_root / f"{stem}{suffix}{block_suffix}.mmd", text))
 
     if fmt == "json":
         payload = JsonIrExporter(opts).render(document, source.name).text

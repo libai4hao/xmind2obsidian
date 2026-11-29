@@ -11,8 +11,8 @@
 | `content.xml` | XMind 8 主体 | 按 XML 解析；仅在缺少 `content.json` 或 JSON 解析失败时使用 |
 | `content.json` | XMind Zen / 2020+ / 2026 主体 | 按 JSON 解析，优先于 XML（新版 XMind 会附带占位 `content.xml` 兼容旧版） |
 | `metadata.json` | 创建者版本等元数据 | 用于区分 Zen 与 2026（最佳努力） |
-| `manifest.json` | 新格式清单 | 检查加密标记 |
-| `META-INF/manifest.xml` | 旧格式清单 | 检查加密标记 |
+| `manifest.json` | 新格式清单 | 按结构查找 `encryption-data` 键（任意层级），附件名含 “encryption” 不误判 |
+| `META-INF/manifest.xml` | 旧格式清单 | 按元素查找 `encryption-data`，同样不看路径字符串 |
 
 判定顺序：先看加密标记 → 优先 `content.json`，JSON 缺失或解析失败时回退 `content.xml`。两者都没有时抛 `UnsupportedFormatError`。
 ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口即拒绝。
@@ -56,9 +56,9 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `markers` | `topic/marker-refs/marker-ref@marker-id` |
 | `hyperlinks` | `topic@href` 与 `extensions/extension` 中 provider 含 hyperlink 的 `content` |
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
-| `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
+| `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title`（也兼容 `end-1` / `end-2`） |
 
-`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告（`--backend xmindparser` 仅在该库输出保留对应字段时统计）。
+`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告（`--backend xmindparser` 仅在该库输出保留对应字段时统计）。XMind 8 的另一类分组 `callout` 走同一条 `else` 分支，因此同样按 “callout” 计数告警。
 
 Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 
@@ -107,14 +107,14 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 |---|---|
 | `title` | `title` |
 | `source_id` | `id` |
-| `notes` | `notes.plain.content`；否则 `notes.html.content` 去标签 |
+| `notes` | `notes.plain.content`；否则 `notes.html.content` 或 `notes.realHTML.content` 去标签 |
 | `labels` | `labels` |
 | `markers` | `markers[].markerId`（也兼容纯字符串数组） |
 | `hyperlinks` | `href` 或 `hyperlink.url` |
 | `children` | `children.attached` |
 | `Relationship` | `relationships[].end1Id` / `end2Id` / `title`（兼容 `end1` / `end2`） |
 
-`children.detached`、`children.summary` 与 topic 级 `boundaries`（JSON 里的 `boundaries` 数组）不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。
+`children.detached`、`children.summary` 与 topic 级 `boundaries`（JSON 里的 `boundaries` 数组）不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。`children.callout` 当前既不统计也不告警（适配器未读取该容器），与 XMind 8 的口径不同。
 `labels` 必须是字符串数组；容器类型错误或数组内存在非字符串时，非法项被忽略并汇总告警。`relationships` 必须是对象数组；非对象项、缺少端点或端点无法解析的项会被丢弃并汇总告警，不会静默消失。`xmindparser` 适配器对转换后的数据执行同样的字段校验。
 `content.json` 无法按 UTF-8 JSON 解析时抛 `ParseError`，提示可能加密或损坏。
 

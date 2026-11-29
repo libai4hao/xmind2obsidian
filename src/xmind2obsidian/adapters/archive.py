@@ -11,6 +11,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from xml.parsers import expat
 
 from ..core.errors import (
     CorruptedFileError,
@@ -99,6 +100,72 @@ def _load_json_bytes(data: bytes) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+class _StopScan(Exception):
+    """Raised from an expat callback once the answer is known."""
+
+
+def _manifest_declares_encryption(payload: bytes) -> bool:
+    """True when ``manifest.xml`` has an ``encryption-data`` element.
+
+    A substring search flagged any file whose *path* mentions "encryption"
+    (``attachments/encryption-diagram.png``) as password protected. Only the
+    element name counts. Malformed XML or a DOCTYPE falls back to the old
+    conservative substring check.
+    """
+    parser = expat.ParserCreate()
+    found = False
+
+    def _start(name: str, _attrs: object) -> None:
+        nonlocal found
+        if name.rsplit(":", 1)[-1].rsplit("}", 1)[-1].lower() == "encryption-data":
+            found = True
+            raise _StopScan
+
+    def _doctype(*_args: object) -> None:
+        raise expat.ExpatError("doctype")
+
+    parser.StartElementHandler = _start
+    parser.StartDoctypeDeclHandler = _doctype
+    try:
+        parser.Parse(payload, True)
+    except _StopScan:
+        return True
+    except expat.ExpatError:
+        return found or b"encryption" in payload.lower()
+    return found
+
+
+#: Key that marks a password-protected entry; only *keys* count, never values,
+#: so an attachment called ``encryption-diagram.png`` is not mistaken for one.
+_ENCRYPTION_KEY = "encryption-data"
+_MAX_MANIFEST_NODES = 10000
+
+
+def _json_declares_encryption(manifest: dict) -> bool:
+    """True when ``manifest.json`` carries an ``encryption-data`` key anywhere.
+
+    ``"encryption-data" in manifest`` only looked at the top level, so a real
+    Zen manifest that nests the marker under ``file-entries`` was read as a
+    plain file. The walk is iterative and bounded, so a hostile manifest cannot
+    turn this check into a denial of service.
+    """
+    stack: list[object] = [manifest]
+    visited = 0
+    while stack:
+        node = stack.pop()
+        visited += 1
+        if visited > _MAX_MANIFEST_NODES:
+            return False
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str) and key.strip().casefold() == _ENCRYPTION_KEY:
+                    return True
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
 def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
     """Classify an already opened container (avoids re-opening the archive)."""
     if path.suffix.lower() != ".xmind":
@@ -121,15 +188,13 @@ def inspect_zip(zf: zipfile.ZipFile, path: Path) -> ArchiveInfo:
 
     encrypted = False
     manifest_json: dict | None = None
-    if has_manifest_xml:
-        manifest = (_read_optional_entry(zf, "META-INF/manifest.xml") or b"").decode(
-            "utf-8", errors="ignore"
-        )
-        if "encryption" in manifest.lower():
-            encrypted = True
+    if has_manifest_xml and _manifest_declares_encryption(
+        _read_optional_entry(zf, "META-INF/manifest.xml") or b""
+    ):
+        encrypted = True
     if has_manifest_json:
         manifest_json = _load_json_bytes(_read_optional_entry(zf, "manifest.json") or b"") or {}
-        if "encryption-data" in manifest_json or manifest_json.get("encrypted") is True:
+        if manifest_json.get("encrypted") is True or _json_declares_encryption(manifest_json):
             encrypted = True
 
     if not has_content_xml and not has_content_json:

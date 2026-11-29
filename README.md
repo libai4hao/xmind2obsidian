@@ -36,7 +36,7 @@ flowchart TD
 - **结构自检**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、条件分支数量不足、关系标签/样式/重复数量变化会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。
 - **深层结构**：解析、归一化和图构建都用显式栈（XML/JSON 遍历同样不递归），1000 层以上的嵌套不再触发 `RecursionError`；只有非内置的 `xmindparser` 库或超深 JSON 解码仍受各自实现限制。
 - **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
-- **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
+- **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `expat` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
 
 ## 安装
 
@@ -80,7 +80,7 @@ xmind2obsidian convert -i ".\input" -o ".\vault\inbox"
 # 递归子目录 + 流程语义增强 + 横向布局
 xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --recursive --mode flow --direction LR
 
-# 同时产出 Markdown 和独立 .mmd
+# 同时产出 Markdown 和独立 .mmd（一个文件一张图）
 xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --format both
 
 # 只看解析结果，不写文件
@@ -88,6 +88,8 @@ xmind2obsidian info ".\input\项目规划.xmind" --json
 ```
 
 输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节；开启 `--split-sheets` 后按 `源文件名 - Sheet 标题.md` 命名。同名冲突（两张 Sheet 标题相同、清洗后同名、或批量内不同目录同名）会自动编号为 `name (2).md`；同一次运行内的冲突会写入结果警告与报告，磁盘已有的文件只顺延编号、不会被覆盖；目标文件内容与本次输出完全一致时直接跳过写入，重复运行不会产生副本。
+
+`--format mmd` / `both` 额外输出的 `.mmd` 一个文件只放一张图：多 Sheet 文件按 `源文件名 - Sheet 标题.mmd` 命名，超大 Sheet 被按顶层分支拆图时每个分支单独输出 `源文件名 - 分支标题.mmd`（多 Sheet 与拆分同时生效时两段后缀都在）。
 
 ### 参数
 
@@ -101,7 +103,7 @@ xmind2obsidian info ".\input\项目规划.xmind" --json
 | `--format` | `md` / `mmd` / `both` / `json` | `md` |
 | `--split-sheets` | 一个 Sheet 输出一个 Markdown | `false` |
 | `--preserve-subdirs` | 保留源目录结构 | `true` |
-| `--overwrite` | 允许覆盖同名输出 | `false` |
+| `--overwrite` | 覆盖同名主文件；编号文件不覆盖，内容一致时复用 | `false` |
 | `--id-map` | 附加 XMind → Mermaid 节点 ID 映射表 | `true` |
 | `--timestamp` | front matter 写入转换时间（关闭以保证可复现） | `false` |
 | `--split-large-sheets` | 超大 Sheet 按顶层分支拆图 | `true` |
@@ -310,7 +312,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 明确不处理或降级的内容：
 
-- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。图片与附件当前不检测，也不会声称“已处理”。
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 按分组计入警告，Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
 - 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
 
@@ -318,7 +320,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 ## 稳定性与安全性
 
-- **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、反引号 → `#96;`（否则会触发 Mermaid 的 markdown 字符串并解析失败）、换行 → `<br/>`、边标签中的 `|` → `#124;`；边标签统一写成 `|"..."|`，括号、花括号等字符不再破坏语法。
+- **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、反引号 → `#96;`（否则会触发 Mermaid 的 markdown 字符串并解析失败）、换行 → `<br/>`、边标签中的 `|` → `#124;`；连续 2 个以上空格或制表符折叠为一个空格；边标签统一写成 `|"..."|`，括号、花括号等字符不再破坏语法。
 - **Obsidian 语法隔离**：Mermaid 代码块之外，标题、ID 映射表单元格、标签 / 标记 / 链接中的 `[[ ]]`、`#`、`%%`、反引号都会转义，已有反斜杠会先双写以避免绕过（URL 保留 `#` 片段）；文件名使用动态反引号分隔符的代码 span。备注还会转义代码围栏、setext 标题、表格与强调等块级语法，不会在 Vault 里生成双向链接、标签或注释。
 - **结构校验**：每个图写出前按边的端点、样式、标签和数量检查节点、父子边、条件分支与当前图内的关联关系，边端点也必须有效；不通过则该文件失败，不生成残缺笔记。拆图后跨块的关联关系无法绘制时，会在 Markdown 警告区、日志和报告中说明。
 - **写入策略**：单个源文件的多产物先写入同目录临时文件，再逐个 `os.replace`；覆盖前把原文件移到 `.bak`，该文件任一产物提交失败就整体回滚。`overwrite=false` 时用 `O_EXCL` 预占文件名，两个进程不会抢到同一个名字；目标文件内容与本次输出完全一致时跳过写入，重复运行不产生副本。暂存失败会清理已预占的空目标；进程崩溃仍可能遗留 `.*.tmp` / `.*.bak`，不会自动递归清理用户目录。
