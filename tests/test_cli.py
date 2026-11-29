@@ -1,0 +1,85 @@
+"""CLI tests: commands, exit codes, report side effects."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from xmind2obsidian.cli import main
+
+
+def test_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--version"])
+    assert excinfo.value.code == 0
+    assert "xmind2obsidian 1.0.0" in capsys.readouterr().out
+
+
+def test_convert_command_writes_note_log_and_report(
+    tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "vault"
+    code = main(["convert", "-i", str(legacy_file), "-o", str(output)])
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "成功 1，失败 0" in captured.out
+    assert (output / "项目规划.md").exists()
+    assert (output / "logs" / "conversion.log").exists()
+    assert (output / "conversion-report.json").exists()
+
+
+def test_convert_command_flags_are_honoured(tmp_path: Path, legacy_file: Path) -> None:
+    output = tmp_path / "vault"
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(output),
+            "--mode",
+            "flow",
+            "--format",
+            "both",
+            "--no-report",
+        ]
+    )
+
+    assert code == 0
+    assert (output / "项目规划.md").exists()
+    assert (output / "项目规划.mmd").exists()
+    assert not (output / "conversion-report.json").exists()
+    assert "mode: flow" in (output / "项目规划.md").read_text(encoding="utf-8")
+
+
+def test_convert_command_returns_one_on_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = tmp_path / "broken.xmind"
+    broken.write_bytes(b"not a zip")
+
+    code = main(["convert", "-i", str(broken), "-o", str(tmp_path / "out")])
+
+    assert code == 1
+    assert "失败 1" in capsys.readouterr().out
+
+
+def test_info_command_text_and_json(legacy_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["info", str(legacy_file)]) == 0
+    text = capsys.readouterr().out
+    assert "项目流程" in text
+    assert "节点 7" in text
+
+    assert main(["info", str(legacy_file), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["format"] == "xmind8"
+    assert payload["sheets"][0]["nodes"] == 7
+    assert payload["sheets"][0]["decisions"] == 1
+
+
+def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 2
+    assert "usage:" in capsys.readouterr().out

@@ -1,0 +1,72 @@
+"""Configuration loading tests (TOML -> ConvertOptions)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from xmind2obsidian.core.errors import InputNotFoundError, InvalidInputError
+from xmind2obsidian.core.options import ConvertOptions
+from xmind2obsidian.core.rule_engine import DEFAULT_RULES
+from xmind2obsidian.infrastructure.config import load_config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_default_config_file_matches_builtin_defaults() -> None:
+    loaded = load_config(REPO_ROOT / "configs" / "default.toml")
+    options = loaded.options
+
+    assert options == ConvertOptions()
+    assert options.rules == DEFAULT_RULES
+    assert loaded.log_level == "INFO"
+
+
+def test_config_overrides_are_applied(tmp_path: Path) -> None:
+    config = tmp_path / "custom.toml"
+    config.write_text(
+        "\n".join(
+            [
+                "[convert]",
+                'direction = "LR"',
+                'mode = "flow"',
+                "max_nodes_per_graph = 120",
+                "overwrite = true",
+                "[rules]",
+                'start_keywords = ["开始"]',
+                "[logging]",
+                'level = "DEBUG"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_config(config)
+
+    assert loaded.options.direction == "LR"
+    assert loaded.options.mode == "flow"
+    assert loaded.options.max_nodes_per_graph == 120
+    assert loaded.options.overwrite is True
+    assert loaded.options.rules.start_keywords == ("开始",)
+    assert loaded.log_level == "DEBUG"
+
+
+def test_wrong_type_is_rejected(tmp_path: Path) -> None:
+    config = tmp_path / "bad.toml"
+    config.write_text('[convert]\noverwrite = "yes"\n', encoding="utf-8")
+    with pytest.raises(InvalidInputError):
+        load_config(config)
+
+
+def test_missing_config_file_raises(tmp_path: Path) -> None:
+    with pytest.raises(InputNotFoundError):
+        load_config(tmp_path / "missing.toml")
+
+
+def test_invalid_option_values_are_rejected() -> None:
+    with pytest.raises(InvalidInputError):
+        ConvertOptions(direction="SIDEWAYS").validate()
+    with pytest.raises(InvalidInputError):
+        ConvertOptions(mode="graph").validate()
+    with pytest.raises(InvalidInputError):
+        ConvertOptions(output_format="pdf").validate()

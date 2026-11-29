@@ -1,0 +1,93 @@
+"""Markdown exporter tests: front matter, sections, id map, reproducibility."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from xmind2obsidian.core.options import ConvertOptions
+from xmind2obsidian.exporters.markdown import MarkdownExporter
+from xmind_fixtures import load_document
+
+
+def _render(legacy_file: Path, **option_kwargs) -> str:
+    options = ConvertOptions(**option_kwargs)
+    document = load_document(legacy_file, options)
+    return MarkdownExporter(options).render(document, legacy_file.name).text
+
+
+def test_front_matter_and_title(legacy_file: Path) -> None:
+    text = _render(legacy_file)
+
+    assert text.startswith("---\n")
+    assert "type: xmind-flowchart" in text
+    assert f'source: "{legacy_file.name}"' in text
+    assert "mode: tree" in text
+    assert "direction: TD" in text
+    assert "converter: xmind2obsidian" in text
+    assert "# 项目规划" in text
+
+
+def test_mermaid_block_and_summary(legacy_file: Path) -> None:
+    text = _render(legacy_file)
+
+    assert "```mermaid\nflowchart TD" in text
+    assert "```" in text
+    assert "### 转换信息" in text
+    assert "- 节点数量：7" in text
+    assert "- 关联关系：1" in text
+    assert "- 转换模式：tree" in text
+
+
+def test_id_map_contains_every_node(legacy_file: Path) -> None:
+    text = _render(legacy_file)
+
+    assert "### 节点 ID 映射" in text
+    assert "| Mermaid ID | XMind ID | 节点类型 | 文本 |" in text
+    rows = [line for line in text.splitlines() if line.startswith("| N")]
+    assert len(rows) == 7
+    assert "| N0001 | root-1 | topic | 项目规划 |" in text
+    assert "| N0003 | t-2 | decision | 是否通过审核？ |" in text
+
+
+def test_notes_and_extra_sections(legacy_file: Path) -> None:
+    text = _render(legacy_file)
+
+    assert "### 节点备注" in text
+    assert "根节点备注" in text
+    assert "### 节点附加信息" in text
+    assert "标签：规划" in text
+    assert "标记：priority-1" in text
+    assert "链接：https://example.com/plan" in text
+
+
+def test_id_map_can_be_disabled(legacy_file: Path) -> None:
+    text = _render(legacy_file, include_id_map=False)
+    assert "### 节点 ID 映射" not in text
+
+
+def test_output_is_byte_identical_on_rerender(legacy_file: Path) -> None:
+    first = _render(legacy_file)
+    second = _render(legacy_file)
+    assert first == second
+    assert "converted_at" not in first
+
+
+def test_optional_timestamp(legacy_file: Path) -> None:
+    text = _render(legacy_file, include_timestamp=True)
+    assert "converted_at:" in text
+
+
+def test_multiple_sheets_get_their_own_section(multi_sheet_legacy: Path) -> None:
+    options = ConvertOptions()
+    document = load_document(multi_sheet_legacy, options)
+    text = MarkdownExporter(options).render(document, multi_sheet_legacy.name).text
+
+    assert "## 项目流程" in text
+    assert "## 网络配置" in text
+    assert text.count("```mermaid") == 2
+
+
+def test_flow_mode_markdown_mentions_mode(legacy_file: Path) -> None:
+    text = _render(legacy_file, mode="flow")
+    assert "- 转换模式：flow" in text
+    assert "mode: flow" in text
