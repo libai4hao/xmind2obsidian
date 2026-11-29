@@ -258,6 +258,34 @@ def build_sheet_graphs(sheet: Sheet, options: ConvertOptions) -> list[Graph]:
                     f"分支「{branch_title}」仍有 {graph.node_count} 个节点，超过阈值"
                 )
             graphs.append(graph)
+        _warn_unrepresented_relationships(sheet, graphs)
         return graphs
 
-    return [builder.build(sheet, id_start=1)]
+    graph = builder.build(sheet, id_start=1)
+    if total > options.max_nodes_per_graph:
+        graph.warnings.append(
+            f"Sheet「{sheet.title}」有 {total} 个节点，超过阈值 "
+            f"{options.max_nodes_per_graph}，但顶层分支不足，未拆分"
+        )
+    return [graph]
+
+
+def _warn_unrepresented_relationships(sheet: Sheet, graphs: list[Graph]) -> None:
+    """Warn once when a relationship crosses split branches and cannot be drawn."""
+    if len(graphs) <= 1:
+        return
+    merged = {merged_id for graph in graphs for merged_id in graph.merged_ids}
+    for relationship in sheet.relationships:
+        if relationship.source_id in merged or relationship.target_id in merged:
+            # GraphBuilder already reports endpoints merged into condition labels.
+            continue
+        if any(
+            relationship.source_id in graph.scope_ids and relationship.target_id in graph.scope_ids
+            for graph in graphs
+        ):
+            continue
+        title = relationship.title or "（无标题）"
+        graphs[0].warnings.append(
+            f"关联关系 {relationship.id} 跨图表分块，未绘制：{title}"
+            f"（{relationship.source_xmind_id} → {relationship.target_xmind_id}）"
+        )

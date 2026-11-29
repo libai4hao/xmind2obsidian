@@ -32,6 +32,15 @@ def test_ids_are_unique_across_sheets() -> None:
     assert ids == ["n0001", "n0002", "n0003", "n0004"]
 
 
+def test_normalizer_can_be_reused_without_id_growth() -> None:
+    normalizer = Normalizer()
+    first = normalizer.normalize(_document([RawSheet(title="S", root=_topic("根", "r"))]))
+    second = normalizer.normalize(_document([RawSheet(title="S", root=_topic("根", "r"))]))
+
+    assert first.sheets[0].root_id == "n0001"
+    assert second.sheets[0].root_id == "n0001"
+
+
 def test_parent_child_links_are_internally_consistent() -> None:
     document = Normalizer().normalize(
         _document(

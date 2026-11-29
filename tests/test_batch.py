@@ -8,6 +8,7 @@ from pathlib import Path
 
 from xmind2obsidian.application import convert_file, convert_path
 from xmind2obsidian.core.options import ConvertOptions
+from xmind2obsidian.infrastructure.discovery import discover_xmind_files
 from xmind2obsidian.infrastructure.report import write_json_report
 from xmind_fixtures import write_zen_xmind
 
@@ -155,3 +156,95 @@ def test_preserve_subdirs_can_be_disabled(tmp_path: Path, zen_file: Path) -> Non
     )
 
     assert batch.outputs == ["deep.md"]
+
+
+def test_split_graph_warns_about_cross_branch_relationship(tmp_path: Path) -> None:
+    root = {
+        "id": "r",
+        "title": "根",
+        "children": [
+            {
+                "id": "a",
+                "title": "分支A",
+                "children": [{"id": f"a{i}", "title": f"A{i}"} for i in range(6)],
+            },
+            {
+                "id": "b",
+                "title": "分支B",
+                "children": [{"id": f"b{i}", "title": f"B{i}"} for i in range(6)],
+            },
+        ],
+    }
+    file = write_zen_xmind(
+        tmp_path / "split-relation.xmind",
+        [
+            {
+                "title": "S",
+                "root": root,
+                "relationships": [{"source": "a", "target": "b", "title": "跨分支"}],
+            }
+        ],
+    )
+
+    result = convert_file(
+        file,
+        tmp_path / "out",
+        ConvertOptions(max_nodes_per_graph=8, split_large_sheets=True),
+    )
+
+    assert result.success
+    assert any("跨图表分块" in warning for warning in result.warnings)
+    text = (tmp_path / "out" / "split-relation.md").read_text(encoding="utf-8")
+    assert "跨图表分块" in text
+    assert "| 分块 | Mermaid ID |" in text
+    assert text.count("| r |") == 2
+    assert "N0009" in text
+
+
+def test_single_branch_over_threshold_warns_without_splitting(tmp_path: Path) -> None:
+    root = {
+        "title": "根",
+        "children": [
+            {
+                "title": "唯一分支",
+                "children": [{"title": f"N{i}"} for i in range(30)],
+            }
+        ],
+    }
+    file = write_zen_xmind(tmp_path / "single.xmind", [{"title": "S", "root": root}])
+
+    result = convert_file(
+        file,
+        tmp_path / "out",
+        ConvertOptions(max_nodes_per_graph=8, split_large_sheets=True),
+    )
+
+    assert result.success
+    assert any("顶层分支不足" in warning for warning in result.warnings)
+    text = (tmp_path / "out" / "single.md").read_text(encoding="utf-8")
+    assert "顶层分支不足" in text
+    assert text.count("```mermaid") == 1
+
+
+def test_multi_format_failure_does_not_leave_unreported_output(
+    tmp_path: Path, legacy_file: Path
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "项目规划.mmd").mkdir()
+
+    result = convert_file(legacy_file, out, ConvertOptions(output_format="both", overwrite=True))
+
+    assert not result.success
+    assert result.outputs == []
+    assert not (out / "项目规划.md").exists()
+    assert (out / "项目规划.mmd").is_dir()
+
+
+def test_discovery_accepts_uppercase_suffix(tmp_path: Path, legacy_file: Path) -> None:
+    source_dir = tmp_path / "upper-case"
+    source_dir.mkdir()
+    source = source_dir / "UPPER.XMIND"
+    shutil.copy2(legacy_file, source)
+
+    assert discover_xmind_files(source_dir) == [source]

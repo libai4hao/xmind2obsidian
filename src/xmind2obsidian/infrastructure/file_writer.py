@@ -65,7 +65,7 @@ def atomic_write_text(path: str | Path, content: str, *, overwrite: bool = False
 
     The final rename is atomic on the same volume, so an interrupted run never
     leaves a half-written Markdown file behind. Existing files are preserved
-    unless ``overwrite=True``; in that case a numbered copy is produced.
+    unless ``overwrite=True``; when preserved, a numbered copy is produced.
     """
     target = Path(path)
     try:

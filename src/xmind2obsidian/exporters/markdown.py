@@ -23,14 +23,19 @@ def _yaml_string(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _escape_text(value: str) -> str:
+    """Escape HTML so a note/title cannot inject markup into the Markdown vault."""
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _heading(value: str) -> str:
-    return " ".join(value.split())
+    return _escape_text(" ".join(value.split()))
 
 
 def _cell(value: str | None) -> str:
     if value is None:
         return "-"
-    return " ".join(value.split()).replace("|", "\\|") or "-"
+    return _escape_text(" ".join(value.split())).replace("|", "\\|") or "-"
 
 
 class MarkdownExporter(Exporter):
@@ -68,9 +73,9 @@ class MarkdownExporter(Exporter):
             for graph in graphs:
                 warnings.extend(graph.warnings)
 
-        if document.warnings:
+        if warnings:
             lines.extend(["## 转换警告", ""])
-            for warning in document.warnings:
+            for warning in dict.fromkeys(warnings):
                 lines.append(f"- {_heading(warning)}")
             lines.append("")
 
@@ -123,33 +128,67 @@ class MarkdownExporter(Exporter):
 
         if self.options.include_id_map:
             lines.extend(self._id_map(sheet, graphs))
+        lines.extend(self._merged_section(sheet, graphs))
         lines.extend(self._notes_section(sheet, graphs))
         lines.extend(self._extra_section(sheet, graphs))
         return lines
 
     # ------------------------------------------------------------- sub-sections
     def _id_map(self, sheet: Sheet, graphs: list[Graph]) -> list[str]:
-        ids: dict[str, str] = {}
+        mapping: dict[str, list[tuple[str, str]]] = {}
         for graph in graphs:
+            block = graph.block_title or "-"
             for node in graph.nodes:
-                ids.setdefault(node.internal_id, node.id)
+                mapping.setdefault(node.internal_id, []).append((block, node.id))
 
-        lines = ["### 节点 ID 映射", "", "| Mermaid ID | XMind ID | 节点类型 | 文本 |"]
-        lines.append("|---|---|---|---|")
+        split = len(graphs) > 1
+        if split:
+            lines = ["### 节点 ID 映射", "", "| 分块 | Mermaid ID | XMind ID | 节点类型 | 文本 |"]
+            lines.append("|---|---|---|---|---|")
+        else:
+            lines = ["### 节点 ID 映射", "", "| Mermaid ID | XMind ID | 节点类型 | 文本 |"]
+            lines.append("|---|---|---|---|")
+
         for node in sheet.iter_nodes():
-            mermaid_id = ids.get(node.id)
-            if mermaid_id is None:
+            occurrences = mapping.get(node.id)
+            if not occurrences:
+                prefix = "| - | （条件标签）" if split else "| （条件标签）"
                 lines.append(
-                    f"| （条件标签） | {_cell(node.source_id)} | {node.node_type.value} "
+                    f"{prefix} | {_cell(node.source_id)} | {node.node_type.value} "
                     f"| {_cell(node.title)} |"
                 )
                 continue
-            lines.append(
-                f"| {mermaid_id} | {_cell(node.source_id)} | {node.node_type.value} "
-                f"| {_cell(node.title)} |"
-            )
+            for block, mermaid_id in occurrences:
+                prefix = f"| {_cell(block)} | {mermaid_id}" if split else f"| {mermaid_id}"
+                lines.append(
+                    f"{prefix} | {_cell(node.source_id)} | {node.node_type.value} "
+                    f"| {_cell(node.title)} |"
+                )
         lines.append("")
         return lines
+
+    @staticmethod
+    def _merged_section(sheet: Sheet, graphs: list[Graph]) -> list[str]:
+        """Keep notes/labels/markers/links of nodes merged into condition edges."""
+        merged = {merged_id for graph in graphs for merged_id in graph.merged_ids}
+        entries: list[str] = []
+        for node in sheet.iter_nodes():
+            if node.id not in merged:
+                continue
+            details: list[str] = []
+            if node.notes:
+                details.append("备注：" + _escape_text(node.notes).replace("\n", " "))
+            if node.labels:
+                details.append("标签：" + _escape_text("、".join(node.labels)))
+            if node.markers:
+                details.append("标记：" + _escape_text("、".join(node.markers)))
+            if node.hyperlinks:
+                details.append("链接：" + _escape_text("、".join(node.hyperlinks)))
+            if details:
+                entries.append(f"- **条件标签 · {_heading(node.title)}**：" + "；".join(details))
+        if not entries:
+            return []
+        return ["### 条件标签信息", "", *entries, ""]
 
     @staticmethod
     def _notes_section(sheet: Sheet, graphs: list[Graph]) -> list[str]:
@@ -160,7 +199,7 @@ class MarkdownExporter(Exporter):
 
         lines = ["### 节点备注", ""]
         for node in noted:
-            body = (node.notes or "").replace("\n", "\n  ")
+            body = _escape_text(node.notes or "").replace("\n", "\n  ")
             lines.append(f"- **{ids[node.id]} · {_heading(node.title)}**：{body}")
         lines.append("")
         return lines
@@ -174,11 +213,11 @@ class MarkdownExporter(Exporter):
                 continue
             details: list[str] = []
             if node.labels:
-                details.append("标签：" + "、".join(node.labels))
+                details.append("标签：" + _escape_text("、".join(node.labels)))
             if node.markers:
-                details.append("标记：" + "、".join(node.markers))
+                details.append("标记：" + _escape_text("、".join(node.markers)))
             if node.hyperlinks:
-                details.append("链接：" + "、".join(node.hyperlinks))
+                details.append("链接：" + _escape_text("、".join(node.hyperlinks)))
             if details:
                 items.append(
                     f"- **{ids[node.id]} · {_heading(node.title)}**：" + "；".join(details)

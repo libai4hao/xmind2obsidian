@@ -24,6 +24,14 @@ from xmind2obsidian.core.options import ConvertOptions  # noqa: E402
 EXAMPLES = REPO_ROOT / "examples"
 INPUT_DIR = EXAMPLES / "input"
 OUTPUT_DIR = EXAMPLES / "output"
+_FIXED_DATE = (1980, 1, 1, 0, 0, 0)
+
+
+def _writestr(archive: zipfile.ZipFile, name: str, content: str) -> None:
+    """Write deterministic ZIP entries so rebuilding samples does not dirty git."""
+    info = zipfile.ZipInfo(name, date_time=_FIXED_DATE)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    archive.writestr(info, content)
 
 
 def _xml(value: str) -> str:
@@ -72,11 +80,14 @@ def write_legacy(path: Path, sheet_title: str, root: dict, relationships: list[d
     lines.extend(["  </sheet>", "</xmap-content>"])
 
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("content.xml", "\n".join(lines))
-        archive.writestr(
-            "meta.xml", '<meta xmlns="urn:xmind:xmap:xmlns:meta:2.0" version="2.0"/>'
+        _writestr(archive, "content.xml", "\n".join(lines))
+        _writestr(
+            archive,
+            "meta.xml",
+            '<meta xmlns="urn:xmind:xmap:xmlns:meta:2.0" version="2.0"/>',
         )
-        archive.writestr(
+        _writestr(
+            archive,
             "META-INF/manifest.xml",
             '<manifest xmlns="urn:xmind:xmap:xmlns:manifest:1.0">'
             '<file-entry full-path="content.xml" media-type="text/xml"/></manifest>',
@@ -111,12 +122,13 @@ def write_zen(path: Path, sheet_title: str, root: dict, relationships: list[dict
         ],
     }
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("content.json", json.dumps([sheet], ensure_ascii=False))
-        archive.writestr(
+        _writestr(archive, "content.json", json.dumps([sheet], ensure_ascii=False))
+        _writestr(
+            archive,
             "metadata.json",
             json.dumps({"creator": {"name": "XMind", "version": "12.0.0"}}, ensure_ascii=False),
         )
-        archive.writestr("manifest.json", json.dumps({"file-entries": {}}))
+        _writestr(archive, "manifest.json", json.dumps({"file-entries": {}}))
 
 
 PLAN_TREE = {

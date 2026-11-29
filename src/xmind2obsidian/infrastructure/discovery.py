@@ -24,9 +24,9 @@ def discover_xmind_files(input_path: str | Path, *, recursive: bool = False) -> 
             raise InvalidInputError(f"输入文件不是 .xmind：{path.name}")
         return [path]
 
-    files = path.rglob(f"*{XMind_SUFFIX}") if recursive else path.glob(f"*{XMind_SUFFIX}")
+    candidates = path.rglob("*") if recursive else path.glob("*")
     found = sorted(
-        (file for file in files if file.is_file()),
+        (file for file in candidates if file.is_file() and file.suffix.lower() == XMind_SUFFIX),
         key=lambda item: item.relative_to(path).as_posix().casefold(),
     )
     return found

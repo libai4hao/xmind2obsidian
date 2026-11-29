@@ -145,6 +145,37 @@ def test_broken_json_is_parse_error(tmp_path: Path) -> None:
         parse_xmind(file)
 
 
+def test_legacy_summary_and_boundary_are_counted(tmp_path: Path) -> None:
+    file = tmp_path / "special.xmind"
+    payload = (
+        '<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0">'
+        '<sheet id="s"><title>S</title>'
+        '<topic id="r"><title>根</title><children>'
+        '<summary><topic id="sum"><title>汇总</title></topic></summary>'
+        "<boundary/>"
+        "</children></topic></sheet></xmap-content>"
+    )
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.xml", payload)
+
+    document = parse_xmind(file)
+    assert any("summary" in warning for warning in document.warnings)
+    assert any("boundary" in warning for warning in document.warnings)
+
+
+def test_legacy_dtd_entity_is_rejected(tmp_path: Path) -> None:
+    file = tmp_path / "entity.xmind"
+    payload = (
+        '<!DOCTYPE content [<!ENTITY a "0123456789">]>'
+        '<content><sheet id="s"><topic id="r"><title>&a;</title></topic></sheet></content>'
+    )
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.xml", payload)
+
+    with pytest.raises(ParseError, match="DTD|实体"):
+        parse_xmind(file)
+
+
 def test_missing_input_raises(legacy_file: Path) -> None:
     with pytest.raises(InputNotFoundError):
         parse_xmind(legacy_file.with_name("missing.xmind"))

@@ -77,7 +77,7 @@ class XMindZenAdapter(XMindParserAdapter):
             raise ParseError(f"{file_path.name} 中没有可转换的 Sheet")
 
         for kind, count in sorted(ignored.items()):
-            warnings.append(f"已忽略 {count} 个 {kind} 主题（不参与流程图）")
+            warnings.append(f"已忽略 {count} 个 {kind} 项（不参与流程图）")
 
         return RawDocument(
             source_path=str(file_path),

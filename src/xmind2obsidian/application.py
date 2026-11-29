@@ -7,6 +7,7 @@ together. Both the CLI and library users call into it.
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -46,6 +47,9 @@ def convert_file(
     source = Path(input_path)
     output_root = Path(output_dir)
     result = FileResult(source=str(source))
+    warnings: list[str] = []
+    written: list[Path] = []
+    created: list[Path] = []
 
     try:
         opts.validate()
@@ -69,9 +73,13 @@ def convert_file(
                 warnings.extend(graph.warnings)
 
         plans = _render_outputs(document, graphs_by_sheet, source, output_root, opts)
-        written = [
-            atomic_write_text(path, content, overwrite=opts.overwrite) for path, content in plans
-        ]
+        for path, content in plans:
+            requested = Path(path)
+            existed = requested.exists()
+            target = atomic_write_text(requested, content, overwrite=opts.overwrite)
+            written.append(target)
+            if not existed or target != requested:
+                created.append(target)
 
         result.status = "success"
         result.sheets = len(document.sheets)
@@ -90,11 +98,20 @@ def convert_file(
             len(written),
         )
     except Exception as exc:  # isolation is a hard requirement for batch jobs
+        for target in created:
+            with suppress(OSError):
+                target.unlink()
         result.status = "failed"
         result.error = _describe(exc)
+        result.outputs = [
+            _relative(path, Path(report_root) if report_root else output_root)
+            for path in written
+            if path.exists()
+        ]
+        result.warnings = warnings
         logger.error("转换失败 %s：%s", source.name, result.error)
         if not isinstance(exc, XMind2ObsidianError):
-            logger.debug("未预期异常", exc_info=True)
+            logger.exception("未预期异常 %s", source.name)
     finally:
         result.duration_ms = int((time.perf_counter() - started) * 1000)
 
@@ -203,7 +220,7 @@ def _render_outputs(
             plans.append((output_root / f"{stem}.md", text))
 
     if fmt in ("mmd", "both"):
-        multi_sheet = len(document.sheets) > 1 or opts.split_sheets
+        multi_sheet = len(document.sheets) > 1
         for index, sheet in enumerate(document.sheets, start=1):
             blocks = graphs_by_sheet[sheet.id]
             text = "\n\n".join(renderer.render(graph) for graph in blocks).rstrip() + "\n"

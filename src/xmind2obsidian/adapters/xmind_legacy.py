@@ -54,6 +54,12 @@ class XMindLegacyAdapter(XMindParserAdapter):
         with open_archive(file_path) as zf:
             payload = read_entry(zf, "content.xml")
 
+        upper = payload.upper()
+        if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+            raise ParseError(
+                f"{file_path.name} 的 content.xml 包含 DTD/实体声明，出于安全考虑拒绝解析"
+            )
+
         try:
             root = ET.fromstring(payload)
         except ET.ParseError as exc:
@@ -87,7 +93,7 @@ class XMindLegacyAdapter(XMindParserAdapter):
             raise ParseError(f"{file_path.name} 中没有可转换的 Sheet")
 
         for kind, count in sorted(ignored.items()):
-            warnings.append(f"已忽略 {count} 个 {kind} 主题（不参与流程图）")
+            warnings.append(f"已忽略 {count} 个 {kind} 项（不参与流程图）")
 
         return RawDocument(
             source_path=str(file_path),
@@ -110,6 +116,13 @@ class XMindLegacyAdapter(XMindParserAdapter):
         children_element = _first_child(element, "children")
         if children_element is None:
             return topic
+
+        for special in ("summary", "boundary"):
+            count = len(_child_elements(children_element, special)) + len(
+                _child_elements(element, special)
+            )
+            if count:
+                ignored[special] = ignored.get(special, 0) + count
 
         for topics_element in _child_elements(children_element, "topics"):
             group = (topics_element.get("type") or "attached").strip().lower()

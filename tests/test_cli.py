@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from xmind2obsidian import __version__
 from xmind2obsidian.cli import main
 
 
@@ -14,7 +15,7 @@ def test_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
-    assert "xmind2obsidian 1.0.0" in capsys.readouterr().out
+    assert f"xmind2obsidian {__version__}" in capsys.readouterr().out
 
 
 def test_convert_command_writes_note_log_and_report(
@@ -83,3 +84,127 @@ def test_info_command_text_and_json(legacy_file: Path, capsys: pytest.CaptureFix
 def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 2
     assert "usage:" in capsys.readouterr().out
+
+
+def test_missing_input_returns_two_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(["convert", "-i", str(tmp_path / "missing.xmind"), "-o", str(tmp_path / "out")])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "输入路径不存在" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_non_xmind_input_returns_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "note.txt"
+    source.write_text("hello", encoding="utf-8")
+
+    code = main(["convert", "-i", str(source), "-o", str(tmp_path / "out")])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "不是 .xmind" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_invalid_max_nodes_returns_two(
+    tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(tmp_path / "out"),
+            "--max-nodes",
+            "0",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "max_nodes_per_graph" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_missing_config_returns_two(
+    tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(tmp_path / "out"),
+            "--config",
+            str(tmp_path / "missing.toml"),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "配置文件不存在" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_info_on_corrupted_file_returns_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = tmp_path / "broken.xmind"
+    broken.write_bytes(b"not a zip")
+
+    code = main(["info", str(broken)])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "不是有效的 XMind" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_config_logging_section_is_honoured(tmp_path: Path, legacy_file: Path) -> None:
+    log_dir = tmp_path / "config-logs"
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f'[logging]\nlevel = "DEBUG"\ndir = "{log_dir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(tmp_path / "out"),
+            "--config",
+            str(config),
+        ]
+    )
+
+    assert code == 0
+    assert (log_dir / "conversion.log").exists()
+
+
+def test_invalid_log_level_returns_two(
+    tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(tmp_path / "out"),
+            "--log-level",
+            "NOT-A-LEVEL",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "未知日志级别" in captured.err
+    assert "Traceback" not in captured.err

@@ -91,3 +91,58 @@ def test_flow_mode_markdown_mentions_mode(legacy_file: Path) -> None:
     text = _render(legacy_file, mode="flow")
     assert "- 转换模式：flow" in text
     assert "mode: flow" in text
+
+
+def test_merged_condition_metadata_is_kept(tmp_path: Path) -> None:
+    from xmind_fixtures import write_zen_xmind
+
+    file = write_zen_xmind(
+        tmp_path / "merged.xmind",
+        [
+            {
+                "title": "S",
+                "root": {
+                    "title": "审核",
+                    "children": [
+                        {
+                            "title": "是否通过？",
+                            "children": [
+                                {
+                                    "title": "是",
+                                    "notes": "条件节点自己的备注",
+                                    "labels": ["通过分支"],
+                                    "markers": ["priority-1"],
+                                    "hyperlinks": ["https://example.com/yes"],
+                                    "children": [{"title": "继续处理"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        ],
+    )
+
+    options = ConvertOptions(mode="flow")
+    document = load_document(file, options)
+    text = MarkdownExporter(options).render(document, file.name).text
+
+    assert "### 条件标签信息" in text
+    assert "条件节点自己的备注" in text
+    assert "通过分支" in text
+    assert "priority-1" in text
+    assert "https://example.com/yes" in text
+
+
+def test_html_in_title_is_escaped_in_markdown(tmp_path: Path) -> None:
+    from xmind_fixtures import write_zen_xmind
+
+    file = write_zen_xmind(
+        tmp_path / "html.xmind",
+        [{"title": "S", "root": {"title": '<img src=x onerror="alert(1)">'}}],
+    )
+
+    text = MarkdownExporter(ConvertOptions()).render(load_document(file), file.name).text
+
+    assert "&lt;img" in text
+    assert '<img src=x onerror="alert(1)">' not in text

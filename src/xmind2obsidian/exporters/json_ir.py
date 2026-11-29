@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from ..core.graph_builder import Graph
-from ..core.models import Sheet, XMindDocument
+from ..core.models import Sheet, TopicNode, XMindDocument
 from ..core.options import ConvertOptions
 from .base import Exporter, RenderResult
 
 
-def _topic_to_dict(node, sheet: Sheet) -> dict:
+def _topic_to_dict(node: TopicNode) -> dict:
     return {
         "id": node.id,
         "source_id": node.source_id,
@@ -33,7 +34,7 @@ def _sheet_to_dict(sheet: Sheet) -> dict:
         "source_id": sheet.source_id,
         "title": sheet.title,
         "root_id": sheet.root_id,
-        "nodes": [_topic_to_dict(node, sheet) for node in sheet.iter_nodes()],
+        "nodes": [_topic_to_dict(node) for node in sheet.iter_nodes()],
         "relationships": [
             {
                 "id": relationship.id,
@@ -61,7 +62,7 @@ class JsonIrExporter(Exporter):
         self,
         document: XMindDocument,
         source_name: str,
-        sheet_graphs: dict[str, list[Graph]] | None = None,
+        sheet_graphs: Mapping[str, list[Graph]] | None = None,
     ) -> RenderResult:
         payload = {
             "converter": "xmind2obsidian",

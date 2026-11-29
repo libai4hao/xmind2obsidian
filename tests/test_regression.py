@@ -30,6 +30,28 @@ def test_two_runs_produce_identical_bytes(tmp_path: Path, zen_file: Path) -> Non
     ).read_bytes()
 
 
+def test_all_formats_are_byte_stable(tmp_path: Path, zen_file: Path) -> None:
+    for output_format, suffix in (
+        ("md", ".md"),
+        ("mmd", ".mmd"),
+        ("json", ".json"),
+        ("both", None),
+    ):
+        first = convert_file(
+            zen_file, tmp_path / output_format / "a", ConvertOptions(output_format=output_format)
+        )
+        second = convert_file(
+            zen_file, tmp_path / output_format / "b", ConvertOptions(output_format=output_format)
+        )
+
+        assert first.success and second.success
+        suffixes = [".md", ".mmd"] if suffix is None else [suffix]
+        for item in suffixes:
+            left = tmp_path / output_format / "a" / f"项目流程{item}"
+            right = tmp_path / output_format / "b" / f"项目流程{item}"
+            assert left.read_bytes() == right.read_bytes()
+
+
 def test_chinese_text_survives_the_round_trip(tmp_path: Path, legacy_file: Path) -> None:
     convert_file(legacy_file, tmp_path, ConvertOptions())
     text = (tmp_path / "项目规划.md").read_text(encoding="utf-8")

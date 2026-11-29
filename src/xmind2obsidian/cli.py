@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from . import __version__
 from .adapters import parse_xmind
 from .application import convert_path
+from .core.errors import InputNotFoundError, InvalidInputError, XMind2ObsidianError
 from .core.options import (
     VALID_BACKENDS,
     VALID_DIRECTIONS,
@@ -111,9 +113,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 2
-    if args.command == "info":
-        return _run_info(args)
-    return _run_convert(args)
+    try:
+        if args.command == "info":
+            return _run_info(args)
+        return _run_convert(args)
+    except (InputNotFoundError, InvalidInputError) as exc:
+        # Path / config / option errors are user input errors: no traceback, code 2.
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    except XMind2ObsidianError as exc:
+        # A readable input or output could not be converted: report, code 1.
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        # Log directory / report writing can still fail outside the per-file guard.
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
 
 
 def _run_convert(args: argparse.Namespace) -> int:

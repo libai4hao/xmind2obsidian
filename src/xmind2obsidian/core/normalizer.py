@@ -51,6 +51,7 @@ class Normalizer:
         if not raw.sheets:
             raise ParseError("XMind 文件中没有任何 Sheet，无法转换")
 
+        self._counter = 0
         document = XMindDocument(
             source_path=raw.source_path,
             source_format=SourceFormat(raw.source_format),

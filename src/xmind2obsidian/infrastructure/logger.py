@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+from ..core.errors import InvalidInputError
 
 LOGGER_NAME = "xmind2obsidian"
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
 _TAG = "_xmind2obsidian_handler"
+_MAX_BYTES = 5 * 1024 * 1024
+_BACKUP_COUNT = 3
 
 
 def get_logger(name: str | None = None) -> logging.Logger:
@@ -42,7 +47,12 @@ def configure_logging(
     if log_file is not None:
         path = Path(log_file)
         path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(path, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            path,
+            maxBytes=_MAX_BYTES,
+            backupCount=_BACKUP_COUNT,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         setattr(file_handler, _TAG, True)
         logger.addHandler(file_handler)
@@ -57,4 +67,6 @@ def _coerce_level(level: str | int) -> int:
     if isinstance(level, int):
         return level
     value = logging.getLevelName(str(level).upper())
-    return value if isinstance(value, int) else logging.INFO
+    if isinstance(value, int):
+        return value
+    raise InvalidInputError(f"未知日志级别：{level!r}（可选 DEBUG / INFO / WARNING / ERROR）")
