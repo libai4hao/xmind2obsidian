@@ -49,14 +49,14 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | IR 字段 | XMind 8 来源 |
 |---|---|
 | `TopicNode.title` | `topic/title` 的文本 |
-| `TopicNode.notes` | `topic/notes/plain`，缺失时退回 `notes/html` 文本 |
+| `TopicNode.notes` | `topic/notes/plain`，缺失时取 `notes/html` 并清洗为纯文本（去标签、`<br>` 转换行） |
 | `labels` | `topic/labels/label` |
 | `markers` | `topic/marker-refs/marker-ref@marker-id` |
 | `hyperlinks` | `topic@href` 与 `extensions/extension` 中 provider 含 hyperlink 的 `content` |
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
 | `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
 
-`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告。
+`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告（`--backend xmindparser` 使用该库的结构，不做这项统计）。
 
 Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 
@@ -135,6 +135,8 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | 加密文件 | 报错跳过 | 无法读取内容，不能假装成功 |
 | 超大 Sheet | 按顶层分支拆块 | 单图数百节点在 Obsidian 中几乎不可读 |
 
+表中 Boundary / Summary / detached 的统计仅由内置解析器完成；`--backend xmindparser` 的告警以其输出为准。
+
 ## 6. 与 Mermaid 的映射
 
 | IR 节点类型 | Mermaid 形状 | 触发方式 |
@@ -145,5 +147,5 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | io | `[/"..."/]` 平行四边形 | 配置 `marker_type_map` |
 | database | `[("...")]` 圆柱体 | 配置 `marker_type_map` |
 
-父子边为实线 `-->`；Relationship 为虚线 `-.->`，带标签时写作 `-.->|标签|`。
-`flow` 模式会把判断节点下的条件子节点合并成 `-->|是|` / `-->|否|`，且只为有子节点的条件节点合并。
+父子边为实线 `-->`；Relationship 为虚线 `-.->`，带标签时写作 `-.->|"标签"|`。
+`flow` 模式会把判断节点下的条件子节点合并成 `-->|"是"|` / `-->|"否"|`，且只为有子节点的条件节点合并。

@@ -86,6 +86,23 @@ def test_zen_rich_text_notes_are_plain_text(tmp_path: Path) -> None:
     assert document.sheets[0].root.notes == "第一行\n第二行 & 补充"
 
 
+def test_legacy_rich_text_notes_are_plain_text(tmp_path: Path) -> None:
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0"><sheet id="s">'
+        '<title>S</title><topic id="r"><title>根</title><notes><html>'
+        "&lt;p&gt;第一行&lt;br/&gt;第二行 &amp;amp; 补充&lt;/p&gt;"
+        "</html></notes></topic></sheet></xmap-content>"
+    )
+    file = tmp_path / "legacy-notes.xmind"
+    with zipfile.ZipFile(file, "w") as archive:
+        archive.writestr("content.xml", xml)
+
+    document = parse_xmind(file)
+
+    assert document.sheets[0].root.notes == "第一行\n第二行 & 补充"
+
+
 def test_zen_detached_topics_are_reported(tmp_path: Path) -> None:
     file = write_zen_xmind(
         tmp_path / "detached.xmind",

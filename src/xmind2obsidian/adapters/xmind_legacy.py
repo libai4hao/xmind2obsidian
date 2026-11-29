@@ -10,6 +10,7 @@ from ..core.errors import ParseError, UnsupportedFormatError
 from ..core.models import SourceFormat
 from .archive import inspect_archive, inspect_zip, open_archive, read_entry
 from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
+from .utils import html_to_text
 
 
 class _DoctypeFound(Exception):
@@ -193,7 +194,10 @@ class XMindLegacyAdapter(XMindParserAdapter):
         plain = _element_text(_first_child(notes, "plain"))
         if plain:
             return plain
-        return _element_text(_first_child(notes, "html"))
+        # XMind 8 stores rich text HTML as an escaped string inside <html>, so
+        # itertext alone would keep the tags; run the same best-effort cleanup
+        # the Zen adapter uses.
+        return html_to_text(_element_text(_first_child(notes, "html")))
 
     @staticmethod
     def _parse_labels(element: ET.Element) -> list[str]:

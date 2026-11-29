@@ -18,7 +18,7 @@ from .core.models import NodeType, Sheet, SourceFormat, TopicNode, XMindDocument
 from .core.normalizer import Normalizer
 from .core.options import ConvertOptions
 from .core.rule_engine import RuleSet
-from .infrastructure.report import BatchResult, FileResult
+from .infrastructure.report import BatchResult, FileResult, write_json_report
 
 __all__ = [
     "BatchResult",
@@ -36,5 +36,6 @@ __all__ = [
     "convert_directory",
     "convert_file",
     "convert_path",
+    "write_json_report",
     "__version__",
 ]

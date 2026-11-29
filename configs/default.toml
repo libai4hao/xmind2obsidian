@@ -6,7 +6,7 @@
 direction = "TD"          # TD / TB / LR / RL / BT
 mode = "tree"             # tree 保留父子结构；flow 增强判断分支
 format = "md"             # md / mmd / both / json
-split_sheets = false      # 一个 Sheet 一个 Markdown
+split_sheets = false      # false 时多 Sheet 合并为一个 Markdown；true 时每个 Sheet 单独成文
 preserve_subdirs = true   # 批量转换时保留源目录结构
 overwrite = false         # 默认绝不覆盖已有文件，冲突时生成 “name (2).md”
 recursive = false
