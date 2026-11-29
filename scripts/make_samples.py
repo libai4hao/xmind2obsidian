@@ -36,16 +36,13 @@ def _writestr(archive: zipfile.ZipFile, name: str, content: str) -> None:
 
 def _xml(value: str) -> str:
     return (
-        value.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
     )
 
 
 def _topic_xml(topic: dict, indent: int) -> list[str]:
     pad = "  " * indent
-    lines = [f"{pad}<topic id=\"{topic['id']}\">", f"{pad}  <title>{_xml(topic['title'])}</title>"]
+    lines = [f'{pad}<topic id="{topic["id"]}">', f"{pad}  <title>{_xml(topic['title'])}</title>"]
     if topic.get("notes"):
         lines.append(f"{pad}  <notes><plain>{_xml(topic['notes'])}</plain></notes>")
     children = topic.get("children") or []
@@ -186,7 +183,8 @@ def main() -> int:
         ConvertOptions(mode="flow", overwrite=True),
     )
     print(
-        f"生成完成：{batch.total_files} 个输入，成功 {batch.success_count}，失败 {batch.failed_count}"
+        f"生成完成：{batch.total_files} 个输入，"
+        f"成功 {batch.success_count}，失败 {batch.failed_count}"
     )
     for output in batch.outputs:
         print(f"  - {output}")

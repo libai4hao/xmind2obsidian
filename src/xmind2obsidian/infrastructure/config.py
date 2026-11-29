@@ -16,9 +16,57 @@ class AppConfig:
     options: ConvertOptions
     log_level: str = "INFO"
     log_dir: str | None = None
+    #: keys that are not part of the schema; the CLI reports them instead of
+    #: silently falling back to defaults (a typo such as ``max_nodes``).
+    unknown_keys: tuple[str, ...] = ()
 
 
 _DEFAULTS = ConvertOptions()
+
+_ALLOWED_KEYS: dict[str, frozenset[str]] = {
+    "convert": frozenset(
+        {
+            "direction",
+            "mode",
+            "format",
+            "split_sheets",
+            "preserve_subdirs",
+            "overwrite",
+            "recursive",
+            "include_id_map",
+            "include_timestamp",
+            "split_large_sheets",
+            "max_nodes_per_graph",
+            "empty_title_label",
+            "backend",
+            "report",
+        }
+    ),
+    "rules": frozenset(
+        {
+            "decision_suffixes",
+            "decision_keywords",
+            "condition_labels",
+            "start_keywords",
+            "end_keywords",
+            "marker_type_map",
+        }
+    ),
+    "logging": frozenset({"level", "dir"}),
+}
+
+
+def _unknown_keys(raw: dict) -> tuple[str, ...]:
+    unknown: list[str] = []
+    for section, value in raw.items():
+        if section not in _ALLOWED_KEYS:
+            unknown.append(str(section))
+            continue
+        if isinstance(value, dict):
+            for key in value:
+                if str(key) not in _ALLOWED_KEYS[section]:
+                    unknown.append(f"{section}.{key}")
+    return tuple(unknown)
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -56,6 +104,7 @@ def load_config(path: str | Path) -> AppConfig:
         options=options,
         log_level=str(logging_section.get("level", "INFO")),
         log_dir=str(logging_section["dir"]) if logging_section.get("dir") else None,
+        unknown_keys=_unknown_keys(raw),
     )
 
 

@@ -32,7 +32,7 @@ flowchart TD
 - **两种转换模式**：`tree` 完整保留父子结构；`flow` 在显式判断节点下把条件子节点合并为边标签。
 - **批量可靠**：单文件 / 目录 / 递归扫描；单个文件损坏不会中断整个批次。
 - **Obsidian 友好**：YAML front matter、按 Sheet 分节、Mermaid 代码块、节点 ID 映射表、备注与标签。
-- **安全**：默认不覆盖已有文件（冲突时生成 `name (2).md`），临时文件 + 原子替换，源文件只读。
+- **安全**：默认不覆盖已有文件（冲突时生成 `name (2).md`）；同一次转换/批次内先暂存再统一提交，中途失败会回滚已覆盖的文件；跨 Sheet、跨文件的同名输出自动编号并写入警告。
 - **结构自检**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、当前图内的关联关系丢失会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。
 - **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
 - **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
@@ -86,7 +86,7 @@ xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --format both
 xmind2obsidian info ".\input\项目规划.xmind" --json
 ```
 
-输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节。
+输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节。同名冲突（两张 Sheet 标题相同、清洗后同名、或批量内不同目录同名）会自动编号为 `name (2).md`，并在结果警告与报告里注明，不会静默覆盖。
 
 ### 参数
 
@@ -110,7 +110,7 @@ xmind2obsidian info ".\input\项目规划.xmind" --json
 | `--config` | TOML 配置文件 | 无 |
 | `--log-dir` | 日志目录 | `<output>/logs` |
 
-退出码：`0` 全部成功，`1` 存在失败文件（失败详情见控制台、日志和报告），`2` 参数错误。
+退出码：`0` 全部成功，`1` 存在失败文件（失败详情见控制台、日志和报告），`2` 参数错误或输入目录里没有任何 `.xmind`。
 
 ## 输出示例
 
@@ -298,7 +298,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 明确不处理或降级的内容：
 
-- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。其中 Boundary、Summary、detached 检测到时会按类型汇总警告；图片与附件当前不检测，也不会声称“已处理”。
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries`，检测到时会按类型汇总警告；图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
 - 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
 
@@ -306,9 +306,9 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 ## 稳定性与安全性
 
-- **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、换行 → `<br/>`、边标签中的 `|` → `#124;`。
+- **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、反引号 → `#96;`（否则会触发 Mermaid 的 markdown 字符串并解析失败）、换行 → `<br/>`、边标签中的 `|` → `#124;`；边标签统一写成 `|"..."|`，括号、花括号等字符不再破坏语法。
 - **结构校验**：每个图写出前检查节点齐全、父子边齐全、当前图内的关联关系齐全、边端点有效；不通过则该文件失败，不生成残缺笔记。拆图后跨块的关联关系无法绘制时，会在 Markdown 警告区、日志和报告中说明。
-- **原子写入**：同目录临时文件 + `os.replace`，中断不会留下半截文件；进程崩溃可能遗留 `.*.tmp`，不会自动递归清理用户目录；默认不覆盖，冲突自动编号。
+- **写入策略**：同批次先把所有产物写入同目录临时文件，再逐个 `os.replace`；覆盖前把原文件移到 `.bak`，任一文件提交失败就整体回滚。`overwrite=false` 时用 `O_EXCL` 预占文件名，两个进程不会抢到同一个名字。进程崩溃可能遗留 `.*.tmp` / `.*.bak`，不会自动递归清理用户目录。
 - **批次隔离**：解析失败、加密、损坏、写入失败都只影响当前文件，报告里逐条记录。
 - **路径与文件名**：清洗 Windows 非法字符与保留名，超长标题截断，保留源目录结构。
 
@@ -316,10 +316,11 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 ```powershell
 python -m pytest              # 单元 + 集成 + golden 回归
-python -m ruff check src tests
-python -m ruff format --check src tests
+python -m ruff check .
+python -m ruff format --check .
 python -m coverage run --branch -m pytest
 python -m coverage report     # 核心模块门槛 90%，可选后端不计入
+python -m pytest -q           # CI 另有安装 .[xmindparser] 的任务，覆盖可选后端
 ```
 
 测试覆盖：两种容器解析、多 Sheet、加密/损坏/非 XMind、IR 唯一性与父子一致性、判断节点与 flow 重连、

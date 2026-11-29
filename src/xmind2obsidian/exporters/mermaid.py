@@ -63,5 +63,8 @@ class MermaidRenderer:
     def _edge_statement(edge: GraphEdge) -> str:
         arrow = "-.->" if edge.style == "dashed" else "-->"
         if edge.label:
-            return f"    {edge.source} {arrow}|{edge.label}| {edge.target}"
+            # Quoted form: unquoted ``|...|`` breaks on ``(``, ``)``, ``{``, ``}``
+            # (Mermaid 11 reports a parse error), and quotes are the documented
+            # way to carry special characters.
+            return f'    {edge.source} {arrow}|"{edge.label}"| {edge.target}'
         return f"    {edge.source} {arrow} {edge.target}"

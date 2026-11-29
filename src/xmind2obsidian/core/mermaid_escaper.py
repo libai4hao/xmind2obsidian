@@ -11,12 +11,15 @@ from __future__ import annotations
 import re
 
 #: Mermaid understands the same entities as HTML for quoted label text.
+#: A raw backtick would open Mermaid's "markdown string" mode (and break the
+#: parse when unbalanced), so it becomes the numeric entity ``#96;``.
 _ENTITY_MAP = {
     '"': "#quot;",
     "#": "#35;",
     "<": "#lt;",
     ">": "#gt;",
     "&": "#amp;",
+    "`": "#96;",
 }
 
 _NEWLINE_TOKEN = "<br/>"

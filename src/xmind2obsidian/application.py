@@ -7,12 +7,16 @@ together. Both the CLI and library users call into it.
 from __future__ import annotations
 
 import time
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
 from .adapters import parse_xmind
-from .core.errors import InputNotFoundError, InvalidInputError, XMind2ObsidianError
+from .core.errors import (
+    InputNotFoundError,
+    InvalidInputError,
+    OutputWriteError,
+    XMind2ObsidianError,
+)
 from .core.graph_builder import Graph, build_sheet_graphs
 from .core.models import XMindDocument
 from .core.normalizer import Normalizer
@@ -23,11 +27,55 @@ from .exporters.json_ir import JsonIrExporter
 from .exporters.markdown import MarkdownExporter
 from .exporters.mermaid import MermaidRenderer
 from .infrastructure.discovery import discover_xmind_files
-from .infrastructure.file_writer import atomic_write_text, sanitize_filename
+from .infrastructure.file_writer import (
+    StagedOutput,
+    commit_staged,
+    discard_staged,
+    sanitize_filename,
+    stage_text,
+)
 from .infrastructure.logger import get_logger
 from .infrastructure.report import BatchResult, FileResult
 
 logger = get_logger("convert")
+
+
+class OutputAllocator:
+    """Assign unique output paths for one conversion run.
+
+    Two sheets can share a title, sanitising can collapse different titles into
+    one name, and a batch can hold same-named sources in different directories
+    (``preserve_subdirs=False``). Without a run-wide view the later file silently
+    replaces the earlier one, so every planned path goes through here.
+    """
+
+    def __init__(self) -> None:
+        self._used: dict[str, Path] = {}
+
+    def allocate(self, path: Path, *, overwrite: bool) -> tuple[Path, str | None]:
+        base = Path(path)
+        if self._free(base, allow_existing=overwrite):
+            self._used[self._key(base)] = base
+            return base, None
+        in_run_conflict = self._key(base) in self._used
+        for index in range(2, 1000):
+            candidate = base.with_name(f"{base.stem} ({index}){base.suffix}")
+            if self._free(candidate, allow_existing=False):
+                self._used[self._key(candidate)] = candidate
+                note = None
+                if in_run_conflict:
+                    note = f"输出文件名冲突，{base.name} 已改用 {candidate.name}"
+                return candidate, note
+        raise OutputWriteError(f"无法为 {base.name} 找到可用的输出文件名")
+
+    @staticmethod
+    def _key(path: Path) -> str:
+        return str(path.absolute()).casefold()
+
+    def _free(self, path: Path, *, allow_existing: bool) -> bool:
+        if self._key(path) in self._used:
+            return False
+        return allow_existing or not path.exists()
 
 
 def convert_file(
@@ -36,11 +84,14 @@ def convert_file(
     options: ConvertOptions | None = None,
     *,
     report_root: str | Path | None = None,
+    allocator: OutputAllocator | None = None,
 ) -> FileResult:
     """Convert a single .xmind file.
 
     Never modifies the source file. Failures are captured in the returned
     :class:`FileResult` so callers can continue with the rest of a batch.
+    ``allocator`` is shared by :func:`convert_directory` so every output of a
+    batch is unique, not just the outputs of this one file.
     """
     opts = options or ConvertOptions()
     started = time.perf_counter()
@@ -49,7 +100,7 @@ def convert_file(
     result = FileResult(source=str(source))
     warnings: list[str] = []
     written: list[Path] = []
-    created: list[Path] = []
+    owner = allocator or OutputAllocator()
 
     try:
         opts.validate()
@@ -73,13 +124,21 @@ def convert_file(
                 warnings.extend(graph.warnings)
 
         plans = _render_outputs(document, graphs_by_sheet, source, output_root, opts)
+        allocated: list[tuple[Path, str]] = []
         for path, content in plans:
-            requested = Path(path)
-            existed = requested.exists()
-            target = atomic_write_text(requested, content, overwrite=opts.overwrite)
-            written.append(target)
-            if not existed or target != requested:
-                created.append(target)
+            target, note = owner.allocate(path, overwrite=opts.overwrite)
+            if note:
+                warnings.append(note)
+            allocated.append((target, content))
+
+        staged: list[StagedOutput] = []
+        try:
+            for target, content in allocated:
+                staged.append(stage_text(target, content, overwrite=opts.overwrite))
+            written = commit_staged(staged)
+        except Exception:
+            discard_staged(staged)
+            raise
 
         result.status = "success"
         result.sheets = len(document.sheets)
@@ -97,17 +156,18 @@ def convert_file(
             result.relationships,
             len(written),
         )
+    except RecursionError:
+        result.status = "failed"
+        result.error = (
+            "层级过深：单个 Sheet 的嵌套超过解析器递归上限（约 1000 层），请先拆分该分支后重试"
+        )
+        result.outputs = []
+        result.warnings = warnings
+        logger.error("转换失败 %s：%s", source.name, result.error)
     except Exception as exc:  # isolation is a hard requirement for batch jobs
-        for target in created:
-            with suppress(OSError):
-                target.unlink()
         result.status = "failed"
         result.error = _describe(exc)
-        result.outputs = [
-            _relative(path, Path(report_root) if report_root else output_root)
-            for path in written
-            if path.exists()
-        ]
+        result.outputs = []
         result.warnings = warnings
         logger.error("转换失败 %s：%s", source.name, result.error)
         if not isinstance(exc, XMind2ObsidianError):
@@ -136,6 +196,7 @@ def convert_directory(
     files = discover_xmind_files(base, recursive=opts.recursive)
 
     results: list[FileResult] = []
+    allocator = OutputAllocator()
     for file_path in files:
         target_dir = output_root
         if opts.preserve_subdirs:
@@ -143,7 +204,9 @@ def convert_directory(
                 target_dir = output_root / file_path.parent.relative_to(base)
             except ValueError:
                 target_dir = output_root
-        results.append(convert_file(file_path, target_dir, opts, report_root=output_root))
+        results.append(
+            convert_file(file_path, target_dir, opts, report_root=output_root, allocator=allocator)
+        )
 
     batch = BatchResult(
         total_files=len(files),

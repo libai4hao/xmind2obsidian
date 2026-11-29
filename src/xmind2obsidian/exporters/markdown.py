@@ -7,6 +7,7 @@ short conversion summary, optional notes and the XMind -> Mermaid id map.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,9 +24,61 @@ def _yaml_string(value: str) -> str:
     return f'"{escaped}"'
 
 
+#: ``&name;`` / ``&#NN;`` that would otherwise be rendered as a character.
+_ENTITY_LIKE = re.compile(r"&(#?\w+;)")
+#: Entities that already encode an ampersand; escaping them again would show
+#: ``&amp;amp;`` in the note.
+_ALREADY_AMP = ("amp;", "#38;", "#x26;")
+_LIST_MARKER = re.compile(r"^(\s*)(?:([-*+])|(\d+)([.)]))(?=\s)")
+_HASH_TOKEN = re.compile(r"(^|(?<=\s))#(?=\S)")
+#: A line made only of ``-``/``=``/``*``/``_`` would turn into a rule or a
+#: setext heading and restyle the line above it.
+_BLOCK_RULE = re.compile(r"^(\s*)([-=*_])(?:\s*\2){2,}\s*$")
+_LEADING_PIPE = re.compile(r"^(\s*)\|")
+
+
 def _escape_text(value: str) -> str:
-    """Escape HTML so a note/title cannot inject markup into the Markdown vault."""
-    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Escape HTML so a note/title cannot inject markup into the Markdown vault.
+
+    ``&`` is only escaped when it would render as an entity; plain text such as
+    ``A&B`` stays readable and searchable in source mode, and an existing
+    ``&amp;`` is left alone instead of becoming ``&amp;amp;``.
+    """
+
+    def _amp(match: re.Match[str]) -> str:
+        entity = match.group(1).casefold()
+        if entity in _ALREADY_AMP:
+            return match.group(0)
+        return "&amp;" + match.group(1)
+
+    return _ENTITY_LIKE.sub(_amp, value).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _escape_note(value: str) -> str:
+    """Neutralise Markdown / Obsidian syntax inside free-form note text.
+
+    Notes are untrusted: an unclosed code fence would swallow the rest of the
+    note, ``#tag`` / ``[[link]]`` would become live vault objects, a line of
+    ``---`` would turn the line above into a heading, and a leading ``|`` would
+    start a table.
+    """
+    lines: list[str] = []
+    for line in _escape_text(value).split("\n"):
+        line = _LIST_MARKER.sub(
+            lambda m: (
+                m.group(1) + (f"\\{m.group(2)}" if m.group(2) else f"{m.group(3)}\\{m.group(4)}")
+            ),
+            line,
+        )
+        rule = _BLOCK_RULE.match(line)
+        if rule:
+            line = line.replace(rule.group(2), "\\" + rule.group(2), 1)
+        line = _LEADING_PIPE.sub(r"\1\\|", line)
+        line = line.replace("`", "\\`").replace("[", "\\[").replace("]", "\\]")
+        line = line.replace("%%", "\\%\\%").replace("$$", "\\$\\$").replace("*", "\\*")
+        line = _HASH_TOKEN.sub(r"\\#", line)
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _heading(value: str) -> str:
@@ -52,7 +105,7 @@ class MarkdownExporter(Exporter):
         source_name: str,
         sheet_graphs: Mapping[str, list[Graph]] | None = None,
     ) -> RenderResult:
-        warnings: list[str] = []
+        warnings: list[str] = list(document.warnings)
         stem = Path(source_name).stem or "未命名"
         lines: list[str] = self._front_matter(document, source_name)
 
@@ -177,7 +230,7 @@ class MarkdownExporter(Exporter):
                 continue
             details: list[str] = []
             if node.notes:
-                details.append("备注：" + _escape_text(node.notes).replace("\n", " "))
+                details.append("备注：" + _escape_note(node.notes).replace("\n", " "))
             if node.labels:
                 details.append("标签：" + _escape_text("、".join(node.labels)))
             if node.markers:
@@ -199,7 +252,7 @@ class MarkdownExporter(Exporter):
 
         lines = ["### 节点备注", ""]
         for node in noted:
-            body = _escape_text(node.notes or "").replace("\n", "\n  ")
+            body = _escape_note(node.notes or "").replace("\n", "\n  ")
             lines.append(f"- **{ids[node.id]} · {_heading(node.title)}**：{body}")
         lines.append("")
         return lines

@@ -7,6 +7,17 @@ from pathlib import Path
 from ..core.errors import InputNotFoundError, InvalidInputError
 
 XMind_SUFFIX = ".xmind"
+#: macOS resource forks and Office lock files carry the .xmind suffix but are
+#: not archives; converting them only produces noise ("file is not a zip").
+_IGNORED_PREFIXES = ("._", "~$")
+_IGNORED_DIRS = {"__MACOSX"}
+
+
+def _is_noise(file: Path) -> bool:
+    name = file.name
+    if name.startswith(_IGNORED_PREFIXES):
+        return True
+    return any(part in _IGNORED_DIRS for part in file.parts)
 
 
 def discover_xmind_files(input_path: str | Path, *, recursive: bool = False) -> list[Path]:
@@ -26,7 +37,11 @@ def discover_xmind_files(input_path: str | Path, *, recursive: bool = False) -> 
 
     candidates = path.rglob("*") if recursive else path.glob("*")
     found = sorted(
-        (file for file in candidates if file.is_file() and file.suffix.lower() == XMind_SUFFIX),
+        (
+            file
+            for file in candidates
+            if file.is_file() and file.suffix.lower() == XMind_SUFFIX and not _is_noise(file)
+        ),
         key=lambda item: item.relative_to(path).as_posix().casefold(),
     )
     return found

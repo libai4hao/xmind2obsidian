@@ -2,6 +2,39 @@
 
 项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，版本号使用 `MAJOR.MINOR.PATCH`。
 
+## [Unreleased]
+
+处理第三方补丁复核中发现的问题，按“先保数据、再保语法、后补统计”的顺序落地。
+
+### Added
+
+- 批次级输出路径分配：同一 Sheet 内、同一文件的多 Sheet、以及同批不同目录的源文件，输出重名时统一编号并写入警告（`输出文件名冲突，X 已改用 Y`），不再出现两条路径相同、后写覆盖先写。
+- 两阶段写入：同批次先全部写临时文件，再逐个提交；覆盖前备份原文件，任一提交失败整体回滚。
+- XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数。
+- XMind Zen 的 topic 级 `boundaries` 统计。
+- 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
+- `inspect_zip()`：单文件解析只打开一次 zip，适配器在同一句柄内完成格式探测与读取。
+- CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
+
+### Changed
+
+- 扫描目录时跳过 `._*`、`~$*`、`__MACOSX` 等系统噪声文件，避免生成无意义的失败记录。
+- 格式识别只认显式版本字段（`version` / `appVersion` / `creator.version`），metadata 中的文件名不再把 XMind 8 误判成 2026。
+- 输入目录不含 `.xmind` 时 CLI 打印错误并返回 `2`，与“参数错误”保持一致。
+- 备注转义补齐块级风险：`---` / `===` 行、行首 `|`、`*` / `_` 均转义，避免备注被解析成 setext 标题、表格或强调。
+
+### Fixed
+
+- Mermaid 标签中的反引号转义为 `#96;`；边标签统一写成 `|"..."|`，含 `(`、`{` 时不再 `Parse error`。
+- `&` 只在会形成实体时才转义，已转义的 `&amp;` / `&#38;` / `&#x26;` 不再二次转义。
+- XMind 8 的 DTD 检测改用 expat `StartDoctypeDeclHandler`，UTF-16 编码的 `<!DOCTYPE ...>` 也能拒绝；CDATA 中的 `<!DOCTYPE` 文本不再误杀。
+- manifest / metadata 读取套用 5 MB 上限，超大条目提前拒绝。
+- 多格式输出失败时结果只报实际落盘的文件（`outputs=[]`），不再列出已回滚的路径。
+
+### Security
+
+- `overwrite=false` 用 `O_EXCL` 预占文件名，缩小“检查后写入”之间的 TOCTOU 窗口。
+
 ## [1.0.0] - 2026-11-29
 
 首个可发布版本，面向“把 XMind 稳定、可回归地转成 Obsidian Mermaid 笔记”。

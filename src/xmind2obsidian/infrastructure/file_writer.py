@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.errors import OutputWriteError
@@ -67,21 +68,115 @@ def atomic_write_text(path: str | Path, content: str, *, overwrite: bool = False
     leaves a half-written Markdown file behind. Existing files are preserved
     unless ``overwrite=True``; when preserved, a numbered copy is produced.
     """
+    staged = stage_text(path, content, overwrite=overwrite)
+    commit_staged([staged])
+    return staged.target
+
+
+@dataclass(frozen=True, slots=True)
+class StagedOutput:
+    """A fully written temp file plus the target it will replace."""
+
+    temp: Path
+    target: Path
+    reserved: bool = False
+
+
+def stage_text(path: str | Path, content: str, *, overwrite: bool = False) -> StagedOutput:
+    """Write content to a temp file next to ``path``; do not touch ``path`` yet.
+
+    With ``overwrite=False`` the target is also reserved with ``O_EXCL`` so two
+    concurrent runs cannot both decide that the same name is free. Call
+    :func:`commit_staged` once every output has been staged.
+    """
     target = Path(path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise OutputWriteError(f"无法创建输出目录 {target.parent}：{exc}") from exc
 
-    if target.exists() and not overwrite:
-        target = unique_path(target)
+    if not overwrite:
+        if target.exists():
+            target = unique_path(target)
+        for _ in range(1000):
+            try:
+                _reserve(target)
+                break
+            except FileExistsError:
+                target = unique_path(target)
+        else:
+            raise OutputWriteError(f"无法为 {target.name} 找到可用的文件名")
+        reserved = True
+    else:
+        reserved = False
 
     temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         temp.write_text(content, encoding="utf-8", newline="\n")
-        os.replace(temp, target)
     except OSError as exc:
         with suppress(OSError):
             temp.unlink(missing_ok=True)
         raise OutputWriteError(f"写入 {target} 失败：{exc}") from exc
-    return target
+    return StagedOutput(temp=temp, target=target, reserved=reserved)
+
+
+def _reserve(target: Path) -> None:
+    """Create ``target`` exclusively so a concurrent writer cannot take the name."""
+    try:
+        handle = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        raise OutputWriteError(f"无法创建输出文件 {target}：{exc}") from exc
+    os.close(handle)
+
+
+def commit_staged(staged: list[StagedOutput]) -> list[Path]:
+    """Replace every target with its staged content, rolling back on failure.
+
+    Existing files are moved aside first, so a failure halfway through the batch
+    restores the previous state instead of leaving a mixture of old and new.
+    """
+    committed: list[tuple[Path, Path | None]] = []
+    for stage in staged:
+        if stage.target.is_dir():
+            _rollback(committed)
+            discard_staged(staged)
+            raise OutputWriteError(f"输出路径是目录：{stage.target}")
+        backup: Path | None = None
+        try:
+            if stage.target.exists():
+                backup = stage.target.with_name(f".{stage.target.name}.{os.getpid()}.bak")
+                os.replace(stage.target, backup)
+            os.replace(stage.temp, stage.target)
+        except OSError as exc:
+            if backup is not None and backup.exists():
+                with suppress(OSError):
+                    os.replace(backup, stage.target)
+            _rollback(committed)
+            discard_staged(staged)
+            raise OutputWriteError(f"写入 {stage.target} 失败：{exc}") from exc
+        committed.append((stage.target, backup))
+    for _, backup in committed:
+        if backup is not None:
+            with suppress(OSError):
+                backup.unlink(missing_ok=True)
+    return [target for target, _ in committed]
+
+
+def _rollback(committed: list[tuple[Path, Path | None]]) -> None:
+    for target, backup in reversed(committed):
+        with suppress(OSError):
+            if backup is not None and backup.exists():
+                os.replace(backup, target)
+            else:
+                target.unlink(missing_ok=True)
+
+
+def discard_staged(staged: list[StagedOutput]) -> None:
+    for stage in staged:
+        with suppress(OSError):
+            stage.temp.unlink(missing_ok=True)
+        if stage.reserved:
+            with suppress(OSError):
+                stage.target.unlink(missing_ok=True)

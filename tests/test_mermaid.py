@@ -47,7 +47,7 @@ def test_render_tree_graph(legacy_file: Path) -> None:
     assert 'N0001["项目规划"]' in text
     assert 'N0003{"是否通过审核？"}' in text
     assert "N0001 --> N0002" in text
-    assert "N0002 -.->|前置| N0003" in text
+    assert 'N0002 -.->|"前置"| N0003' in text
 
 
 def test_render_flow_graph_labels_edges(legacy_file: Path) -> None:
@@ -56,8 +56,8 @@ def test_render_flow_graph_labels_edges(legacy_file: Path) -> None:
     graph = build_graphs(legacy_file, ConvertOptions(mode="flow"))[0]
     text = MermaidRenderer().render(graph)
 
-    assert "|是|" in text
-    assert "|否|" in text
+    assert '|"是"|' in text
+    assert '|"否"|' in text
     assert "是否通过审核？" in text
 
 

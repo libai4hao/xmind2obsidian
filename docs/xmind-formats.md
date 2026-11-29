@@ -56,7 +56,23 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
 | `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
 
-`children/topics` 中非 `attached` 的组（常见 `detached`）与 `children/summary`、`children/boundary` 不进入图，按类型汇总为警告；图片与附件不进入图，当前不检测。
+`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告。
+
+Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
+
+```xml
+<topic id="r">
+  <title>根</title>
+  <children>
+    <topics type="attached">...</topics>
+    <topics type="summary"><topic id="sum1"><title>小结</title></topic></topics>
+  </children>
+  <summaries><summary id="sm1" range="(0,2)" topicId="sum1"/></summaries>
+  <boundaries><boundary id="bd1" range="(0,1)"/></boundaries>
+</topic>
+```
+
+`<boundaries>/<boundary>` 与 `<summaries>/<summary>` 都不进入图，按类型计数警告；没有 children 的叶子主题同样统计。summary 主题位于 `topics type="summary"` 时，以 `<summaries>` 标记数为准，避免两处重复计数（容器缺失时回退到 topic 组）。图片与附件不进入图，当前不检测。
 
 ## 3. XMind Zen / 2020+ / 2026（content.json）
 
@@ -96,7 +112,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `children` | `children.attached` |
 | `Relationship` | `relationships[].end1Id` / `end2Id` / `title`（兼容 `end1` / `end2`） |
 
-`children.detached`、`children.summary` 不进入图，按类型汇总警告。
+`children.detached`、`children.summary` 与 topic 级 `boundaries`（JSON 里的 `boundaries` 数组）不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。
 `content.json` 无法按 UTF-8 JSON 解析时抛 `ParseError`，提示可能加密或损坏。
 
 ## 4. 归一化规则

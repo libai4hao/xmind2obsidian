@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.errors import ParseError, UnsupportedFormatError
-from .archive import inspect_archive, open_archive, read_entry
+from .archive import inspect_archive, inspect_zip, open_archive, read_entry
 from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
 from .utils import html_to_text
 
@@ -33,11 +33,12 @@ class XMindZenAdapter(XMindParserAdapter):
 
     def parse(self, file_path: Path) -> RawDocument:
         self.validate(file_path)
-        info = inspect_archive(file_path)
-        if not info.has_content_json:
-            raise UnsupportedFormatError(f"{file_path.name} 缺少 content.json，不是 Zen/2020+ 文件")
-
         with open_archive(file_path) as zf:
+            info = inspect_zip(zf, file_path)
+            if not info.has_content_json:
+                raise UnsupportedFormatError(
+                    f"{file_path.name} 缺少 content.json，不是 Zen/2020+ 文件"
+                )
             payload = read_entry(zf, "content.json")
 
         try:
@@ -98,6 +99,12 @@ class XMindZenAdapter(XMindParserAdapter):
             markers=self._parse_markers(data.get("markers")),
             hyperlinks=self._parse_hyperlinks(data),
         )
+
+        # Boundaries are a topic-level list in content.json (not under "children"),
+        # so they are counted even when the topic has no children at all.
+        boundaries = data.get("boundaries")
+        if isinstance(boundaries, list) and boundaries:
+            ignored["boundary"] = ignored.get("boundary", 0) + len(boundaries)
 
         children = data.get("children")
         if not isinstance(children, dict):

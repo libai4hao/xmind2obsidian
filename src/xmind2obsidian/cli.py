@@ -135,11 +135,13 @@ def _run_convert(args: argparse.Namespace) -> int:
     options = ConvertOptions()
     log_level = "INFO"
     log_dir: Path | None = None
+    unknown_config_keys: tuple[str, ...] = ()
 
     if args.config:
         loaded = load_config(args.config)
         options = loaded.options
         log_level = loaded.log_level
+        unknown_config_keys = loaded.unknown_keys
         if loaded.log_dir:
             log_dir = Path(loaded.log_dir)
 
@@ -147,11 +149,13 @@ def _run_convert(args: argparse.Namespace) -> int:
     options.validate()
 
     target_log_dir = args.log_dir or log_dir or (args.output / "logs")
-    configure_logging(
+    logger = configure_logging(
         log_file=target_log_dir / "conversion.log",
         level=args.log_level or log_level,
         quiet=args.quiet,
     )
+    for key in unknown_config_keys:
+        logger.warning("配置项 %s 不在支持的键列表中，已按默认值处理（请检查拼写）", key)
 
     batch = convert_path(args.input, args.output, options)
 
@@ -170,6 +174,10 @@ def _run_convert(args: argparse.Namespace) -> int:
     for warning in batch.warnings:
         print(f"  提示：{warning}")
 
+    if batch.total_files == 0:
+        # Nothing was converted: treat it as an input problem, not success.
+        print(f"错误：{args.input} 下没有可转换的 .xmind 文件", file=sys.stderr)
+        return 2
     return 0 if batch.failed_count == 0 else 1
 
 

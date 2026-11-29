@@ -4,11 +4,41 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from xml.parsers import expat
 
 from ..core.errors import ParseError, UnsupportedFormatError
 from ..core.models import SourceFormat
-from .archive import inspect_archive, open_archive, read_entry
+from .archive import inspect_archive, inspect_zip, open_archive, read_entry
 from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
+
+
+class _DoctypeFound(Exception):
+    """Raised from the expat callback as soon as a DOCTYPE declaration is seen."""
+
+
+def contains_doctype(payload: bytes) -> bool:
+    """True when the XML declares a DOCTYPE (and therefore can declare entities).
+
+    A byte search for ``<!DOCTYPE`` is not enough: in UTF-16 the bytes are
+    interleaved with NULs, so the check would be skipped while expat still
+    expands the entities. Letting expat itself report the declaration is
+    independent of the document encoding, and it no longer false-positives on
+    text such as ``<![CDATA[<!DOCTYPE html>]]>``. Malformed XML is left to the
+    real parse below.
+    """
+    parser = expat.ParserCreate()
+
+    def _on_doctype(*_args: object) -> None:
+        raise _DoctypeFound
+
+    parser.StartDoctypeDeclHandler = _on_doctype
+    try:
+        parser.Parse(payload, True)
+    except _DoctypeFound:
+        return True
+    except expat.ExpatError:
+        return False
+    return False
 
 
 def _local(tag: str) -> str:
@@ -47,15 +77,15 @@ class XMindLegacyAdapter(XMindParserAdapter):
 
     def parse(self, file_path: Path) -> RawDocument:
         self.validate(file_path)
-        info = inspect_archive(file_path)
-        if not info.has_content_xml:
-            raise UnsupportedFormatError(f"{file_path.name} 缺少 content.xml，不是 XMind 8 文件")
-
         with open_archive(file_path) as zf:
+            info = inspect_zip(zf, file_path)
+            if not info.has_content_xml:
+                raise UnsupportedFormatError(
+                    f"{file_path.name} 缺少 content.xml，不是 XMind 8 文件"
+                )
             payload = read_entry(zf, "content.xml")
 
-        upper = payload.upper()
-        if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        if contains_doctype(payload):
             raise ParseError(
                 f"{file_path.name} 的 content.xml 包含 DTD/实体声明，出于安全考虑拒绝解析"
             )
@@ -113,22 +143,44 @@ class XMindLegacyAdapter(XMindParserAdapter):
             hyperlinks=self._parse_hyperlinks(element),
         )
 
+        # XMind 8 keeps boundaries in <boundaries><boundary/></boundaries> directly
+        # under the topic, so this has to run before the "no children" early return.
         children_element = _first_child(element, "children")
+        boundaries = _first_child(element, "boundaries")
+        boundary_count = len(_child_elements(element, "boundary"))
+        if boundaries is not None:
+            boundary_count += len(_child_elements(boundaries, "boundary"))
+        if children_element is not None:
+            boundary_count += len(_child_elements(children_element, "boundary"))
+        if boundary_count:
+            ignored["boundary"] = ignored.get("boundary", 0) + boundary_count
+
+        # Summaries are declared twice: <summaries><summary/></summaries> marks the
+        # range, and the summary topic itself sits under <topics type="summary">.
+        # Count the marker container as authoritative so the two are not double
+        # counted; fall back to the topic group when the container is missing.
+        summaries = _first_child(element, "summaries")
+        marker_count = len(_child_elements(summaries, "summary")) if summaries is not None else 0
+        legacy_summaries = len(_child_elements(element, "summary"))
+        if children_element is not None:
+            legacy_summaries += len(_child_elements(children_element, "summary"))
+        if marker_count:
+            ignored["summary"] = ignored.get("summary", 0) + marker_count
+        elif legacy_summaries:
+            marker_count = legacy_summaries
+            ignored["summary"] = ignored.get("summary", 0) + legacy_summaries
+
         if children_element is None:
             return topic
-
-        for special in ("summary", "boundary"):
-            count = len(_child_elements(children_element, special)) + len(
-                _child_elements(element, special)
-            )
-            if count:
-                ignored[special] = ignored.get(special, 0) + count
 
         for topics_element in _child_elements(children_element, "topics"):
             group = (topics_element.get("type") or "attached").strip().lower()
             for child_element in _child_elements(topics_element, "topic"):
                 if group == "attached":
                     topic.children.append(self._parse_topic(child_element, ignored))
+                elif group == "summary" and marker_count:
+                    # Already counted through <summaries>; keep the topic out of the graph.
+                    continue
                 else:
                     ignored[group] = ignored.get(group, 0) + 1
         return topic
