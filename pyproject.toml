@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "xmind2obsidian"
+version = "1.0.0"
+description = "Convert XMind mind maps into Obsidian-ready Mermaid flowcharts."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "libai4hao" }]
+keywords = ["xmind", "obsidian", "mermaid", "flowchart", "mindmap", "converter"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Natural Language :: Chinese (Simplified)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+    "Topic :: Text Processing :: Markup",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+xmindparser = ["xmindparser>=1.2.2"]
+
+[project.scripts]
+xmind2obsidian = "xmind2obsidian.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/libai4hao/xmind2obsidian"
+Issues = "https://github.com/libai4hao/xmind2obsidian/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xmind2obsidian"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]

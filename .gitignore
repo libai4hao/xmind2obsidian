@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Tooling / editors
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Converter runtime output
+logs/
+*.log
+examples/output/*
+!examples/output/README.md
+conversion-report.json
+
+# Local sandbox copies
+.tmp/
