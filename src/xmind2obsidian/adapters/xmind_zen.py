@@ -89,6 +89,32 @@ class XMindZenAdapter(XMindParserAdapter):
 
     # ----------------------------------------------------------------- topics
     def _parse_topic(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
+        """Build a topic tree without Python recursion (deep maps stay flat)."""
+        topic = self._topic_fields(data, ignored)
+        stack: list[tuple[dict[str, Any], RawTopic]] = [(data, topic)]
+        while stack:
+            current_data, parent = stack.pop()
+            children = current_data.get("children")
+            if not isinstance(children, dict):
+                continue
+            pending: list[tuple[dict[str, Any], RawTopic]] = []
+            attached = children.get("attached")
+            if isinstance(attached, list):
+                for child in attached:
+                    if isinstance(child, dict):
+                        child_topic = self._topic_fields(child, ignored)
+                        parent.children.append(child_topic)
+                        pending.append((child, child_topic))
+                    else:
+                        ignored["异常结构"] = ignored.get("异常结构", 0) + 1
+            for key, label in (("detached", "detached"), ("summary", "summary")):
+                value = children.get(key)
+                if isinstance(value, list):
+                    ignored[label] = ignored.get(label, 0) + len(value)
+            stack.extend(reversed(pending))
+        return topic
+
+    def _topic_fields(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
         topic = RawTopic(
             title=_as_text(data.get("title")) or "",
             source_id=_as_text(data.get("id")),
@@ -105,23 +131,6 @@ class XMindZenAdapter(XMindParserAdapter):
         boundaries = data.get("boundaries")
         if isinstance(boundaries, list) and boundaries:
             ignored["boundary"] = ignored.get("boundary", 0) + len(boundaries)
-
-        children = data.get("children")
-        if not isinstance(children, dict):
-            return topic
-
-        attached = children.get("attached")
-        if isinstance(attached, list):
-            for child in attached:
-                if isinstance(child, dict):
-                    topic.children.append(self._parse_topic(child, ignored))
-                else:
-                    ignored["异常结构"] = ignored.get("异常结构", 0) + 1
-
-        for key, label in (("detached", "detached"), ("summary", "summary")):
-            value = children.get(key)
-            if isinstance(value, list):
-                ignored[label] = ignored.get(label, 0) + len(value)
         return topic
 
     @staticmethod

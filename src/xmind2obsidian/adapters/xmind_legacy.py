@@ -135,6 +135,37 @@ class XMindLegacyAdapter(XMindParserAdapter):
 
     # ----------------------------------------------------------------- topics
     def _parse_topic(self, element: ET.Element, ignored: dict[str, int]) -> RawTopic:
+        """Build a topic tree without Python recursion (deep maps stay flat)."""
+        topic, marker_count, children_element = self._topic_fields(element, ignored)
+        stack: list[tuple[RawTopic, int, ET.Element | None]] = [
+            (topic, marker_count, children_element)
+        ]
+        while stack:
+            parent, current_markers, children = stack.pop()
+            if children is None:
+                continue
+            pending: list[tuple[RawTopic, int, ET.Element | None]] = []
+            for topics_element in _child_elements(children, "topics"):
+                group = (topics_element.get("type") or "attached").strip().lower()
+                for child_element in _child_elements(topics_element, "topic"):
+                    if group == "attached":
+                        child, child_markers, child_children = self._topic_fields(
+                            child_element, ignored
+                        )
+                        parent.children.append(child)
+                        pending.append((child, child_markers, child_children))
+                    elif group == "summary" and current_markers:
+                        # Already counted through <summaries>; keep the topic out of the graph.
+                        continue
+                    else:
+                        ignored[group] = ignored.get(group, 0) + 1
+            stack.extend(reversed(pending))
+        return topic
+
+    def _topic_fields(
+        self, element: ET.Element, ignored: dict[str, int]
+    ) -> tuple[RawTopic, int, ET.Element | None]:
+        """Parse one topic's own fields (no children) and count ignored ranges."""
         topic = RawTopic(
             title=_child_text(element, "title") or "",
             source_id=element.get("id"),
@@ -171,20 +202,7 @@ class XMindLegacyAdapter(XMindParserAdapter):
             marker_count = legacy_summaries
             ignored["summary"] = ignored.get("summary", 0) + legacy_summaries
 
-        if children_element is None:
-            return topic
-
-        for topics_element in _child_elements(children_element, "topics"):
-            group = (topics_element.get("type") or "attached").strip().lower()
-            for child_element in _child_elements(topics_element, "topic"):
-                if group == "attached":
-                    topic.children.append(self._parse_topic(child_element, ignored))
-                elif group == "summary" and marker_count:
-                    # Already counted through <summaries>; keep the topic out of the graph.
-                    continue
-                else:
-                    ignored[group] = ignored.get(group, 0) + 1
-        return topic
+        return topic, marker_count, children_element
 
     @staticmethod
     def _parse_notes(element: ET.Element) -> str | None:

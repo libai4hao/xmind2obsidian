@@ -399,7 +399,7 @@ def test_empty_input_directory_exits_with_two(
 
 
 # ---------------------------------------------------------------- file writer
-def test_excessive_nesting_fails_with_a_clear_message(tmp_path: Path) -> None:
+def test_deep_nesting_is_supported(tmp_path: Path) -> None:
     depth = 1500
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -418,9 +418,9 @@ def test_excessive_nesting_fails_with_a_clear_message(tmp_path: Path) -> None:
 
     result = convert_file(source, tmp_path / "out")
 
-    assert result.status == "failed"
-    assert "层级过深" in (result.error or "")
-    assert result.outputs == []
+    assert result.status == "success"
+    assert result.nodes == depth
+    assert result.outputs == ["deep.md"]
 
 
 def test_discard_staged_removes_reserved_placeholder(tmp_path: Path) -> None:

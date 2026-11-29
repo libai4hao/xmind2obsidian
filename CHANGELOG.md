@@ -12,10 +12,10 @@
 - 两阶段写入：同批次先全部写临时文件，再逐个提交；覆盖前备份原文件，任一提交失败整体回滚。
 - XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数。
 - XMind Zen 的 topic 级 `boundaries` 统计。
-- 回归用例：`tests/test_review_fixes.py` 新增 28 个用例，覆盖同名输出、回滚、Mermaid 语法、备注转义、XMind 8 统计、DTD、扫描与退出码（全套 142 passed / 1 skipped）。
+- 回归用例：`tests/test_review_fixes.py` 新增 28 个用例，覆盖同名输出、回滚、Mermaid 语法、备注转义、XMind 8 统计、DTD、扫描与退出码；另加 README 示例回归和 `xmindparser` 适配器用例（全套 147 passed / 1 skipped）。
 - 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
 - `inspect_zip()`：单文件解析只打开一次 zip，适配器在同一句柄内完成格式探测与读取。
-- CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
+- CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）与 `windows` 任务；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
 
 ### Changed
 
@@ -32,7 +32,8 @@
 - manifest / metadata 读取套用 5 MB 上限，超大条目提前拒绝。
 - 多格式输出失败时结果只报实际落盘的文件（`outputs=[]`），不再列出已回滚的路径。
 - XMind 8 的 `notes/html` 备注改为走与 Zen 相同的纯文本清洗，不再把 `<p>` 等标签带进 Markdown。
-- 嵌套超过解析器递归上限时返回“层级过深”的可读错误，不再记成未预期异常。
+- `xmindparser` 后端改为显式栈遍历，并统计 `boundaries` / `summaries` / `detached`；适配器不再被覆盖率排除。
+- 深层嵌套改显式栈：XMind 8 / Zen 解析、归一化、图构建（含子树收集与条件展开）都不再递归，1500 层转换成功；`RecursionError` 仅作为非内置后端/超深 JSON 的兜底可读错误。
 
 ### Security
 

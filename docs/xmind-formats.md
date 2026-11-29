@@ -56,7 +56,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
 | `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title` |
 
-`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告（`--backend xmindparser` 使用该库的结构，不做这项统计）。
+`children/topics` 中非 `attached` 的组（常见 `detached`、`summary`）不进入图，按类型汇总为警告（`--backend xmindparser` 仅在该库输出保留对应字段时统计）。
 
 Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 
@@ -123,6 +123,7 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 - 关联关系端点不存在（ID 找不到）时丢弃该关系并记录警告，不会编造节点。
 - 超大 Sheet 按顶层分支拆图后，跨块的 Relationship 无法在单个 Mermaid 图中绘制，会在 Markdown 警告区、日志与报告中汇总说明；同一分块内的关系仍参与结构校验。
 - 备注、标签、标记、链接会去首尾空白、去重、丢弃空值。
+- 解析、归一化和图构建使用显式栈，深层嵌套不受 Python 递归上限约束；`content.json` 本身仍由 `json` 模块解码。
 
 ## 5. 显式降级的内容
 
@@ -135,7 +136,7 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | 加密文件 | 报错跳过 | 无法读取内容，不能假装成功 |
 | 超大 Sheet | 按顶层分支拆块 | 单图数百节点在 Obsidian 中几乎不可读 |
 
-表中 Boundary / Summary / detached 的统计仅由内置解析器完成；`--backend xmindparser` 的告警以其输出为准。
+表中 Boundary / Summary / detached 的统计：内置解析器按上述结构计数；`xmindparser` 后端仅在其输出保留 `boundaries` / `summaries` / `detached` 字段时计数，不保证完整。
 
 ## 6. 与 Mermaid 的映射
 

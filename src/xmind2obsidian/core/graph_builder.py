@@ -94,17 +94,15 @@ class GraphBuilder:
         merged = self._collect_merged(sheet, scope)
 
         ordered: list[str] = []
-
-        def walk(node_id: str) -> None:
+        stack = [sheet.root_id]
+        while stack:
+            node_id = stack.pop()
             node = sheet.nodes.get(node_id)
             if node is None or node_id not in scope:
-                return
+                continue
             if node_id not in merged:
                 ordered.append(node_id)
-            for child_id in node.children:
-                walk(child_id)
-
-        walk(sheet.root_id)
+            stack.extend(child_id for child_id in reversed(node.children) if child_id in scope)
 
         graph = Graph(
             sheet_id=sheet.id,
@@ -182,12 +180,16 @@ class GraphBuilder:
     # ----------------------------------------------------------------- helpers
     @staticmethod
     def _collect_subtree(sheet: Sheet, node_id: str, bucket: set[str]) -> None:
-        bucket.add(node_id)
-        node = sheet.nodes.get(node_id)
-        if node is None:
-            return
-        for child_id in node.children:
-            GraphBuilder._collect_subtree(sheet, child_id, bucket)
+        stack = [node_id]
+        while stack:
+            current = stack.pop()
+            if current in bucket:
+                continue
+            bucket.add(current)
+            node = sheet.nodes.get(current)
+            if node is None:
+                continue
+            stack.extend(node.children)
 
     def _collect_merged(self, sheet: Sheet, scope: set[str]) -> set[str]:
         if self.mode != "flow":
@@ -220,11 +222,17 @@ class GraphBuilder:
         node = sheet.nodes.get(node_id)
         if node is None:
             return targets
-        for child_id in node.children:
-            if child_id not in scope or child_id in targets:
+        seen: set[str] = set()
+        stack = [child_id for child_id in reversed(node.children) if child_id in scope]
+        while stack:
+            child_id = stack.pop()
+            if child_id in seen:
                 continue
+            seen.add(child_id)
             if child_id in merged:
-                targets.extend(self._expand_condition_targets(sheet, child_id, scope, merged))
+                branch = sheet.nodes.get(child_id)
+                if branch is not None:
+                    stack.extend(grand for grand in reversed(branch.children) if grand in scope)
             else:
                 targets.append(child_id)
         return targets

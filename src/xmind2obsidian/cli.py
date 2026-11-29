@@ -217,15 +217,27 @@ def _run_info(args: argparse.Namespace) -> int:
 
 
 def _count_nodes(topic) -> int:
-    return 1 + sum(_count_nodes(child) for child in topic.children)
+    total = 0
+    stack = [topic]
+    while stack:
+        current = stack.pop()
+        total += 1
+        stack.extend(current.children)
+    return total
 
 
 def _count_decisions(topic, engine: RuleEngine) -> int:
-    is_decision = (
-        engine.classify(topic.title, is_root=True, markers=topic.markers).value == "decision"
-    )
-    own = 1 if is_decision else 0
-    return own + sum(_count_decisions(child, engine) for child in topic.children)
+    total = 0
+    stack = [topic]
+    while stack:
+        current = stack.pop()
+        if (
+            engine.classify(current.title, is_root=True, markers=current.markers).value
+            == "decision"
+        ):
+            total += 1
+        stack.extend(current.children)
+    return total
 
 
 def _overlay(options: ConvertOptions, args: argparse.Namespace) -> ConvertOptions:

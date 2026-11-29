@@ -63,8 +63,6 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.coverage.run]
 branch = true
 source = ["src/xmind2obsidian"]
-# 可选后端未安装时无法执行；核心模块仍要求 90% 门槛。
-omit = ["*/xmindparser_adapter.py"]
 
 [tool.coverage.report]
 fail_under = 90

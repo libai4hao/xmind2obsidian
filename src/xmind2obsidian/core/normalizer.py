@@ -70,7 +70,10 @@ class Normalizer:
         source_index: dict[str, str] = {}
         sheet_warnings: list[str] = []
 
-        def walk(raw_topic: RawTopic, parent_id: str | None, depth: int) -> str:
+        root_id: str | None = None
+        stack: list[tuple[RawTopic, str | None, int]] = [(raw_sheet.root, None, 0)]
+        while stack:
+            raw_topic, parent_id, depth = stack.pop()
             self._counter += 1
             node_id = f"n{self._counter:04d}"
 
@@ -104,14 +107,17 @@ class Normalizer:
                 node_type=self.rules.classify(title, is_root=parent_id is None, markers=markers),
             )
             nodes[node_id] = node
+            if parent_id is None:
+                root_id = node_id
+            else:
+                nodes[parent_id].children.append(node_id)
 
-            for child_raw in raw_topic.children:
-                child_id = walk(child_raw, node_id, depth + 1)
-                node.children.append(child_id)
+            # Reversed push keeps the original pre-order / child order.
+            for child_raw in reversed(raw_topic.children):
+                stack.append((child_raw, node_id, depth + 1))
 
-            return node_id
-
-        root_id = walk(raw_sheet.root, None, 0)
+        if root_id is None:  # pragma: no cover - RawSheet always has a root
+            raise ValueError("Sheet 没有根主题")
 
         raw_sheet_title = _clean_text(raw_sheet.title)
         sheet_title = raw_sheet_title or f"Sheet {sheet_index}"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 import zipfile
 from pathlib import Path
 
@@ -229,3 +231,100 @@ def test_xmindparser_backend_requires_installation(legacy_file: Path) -> None:
 def test_xmindparser_backend_parses(legacy_file: Path) -> None:
     document = parse_xmind(legacy_file, backend="xmindparser")
     assert document.sheets[0].root.title == PROJECT_ROOT["title"]
+
+
+def test_xmindparser_adapter_with_fake_library(
+    legacy_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = types.ModuleType("xmindparser")
+    fake.config = {}
+    fake.xmind_to_dict = lambda _path: [
+        {
+            "id": "s1",
+            "title": "Sheet 1",
+            "topic": {
+                "id": "r",
+                "title": "根",
+                "note": "备注",
+                "labels": ["标签", ""],
+                "markers": [{"markerId": "priority-1"}, "", "star"],
+                "hyperlink": "https://example.com",
+                "boundaries": [{"id": "b1"}, {"id": "b2"}],
+                "summaries": [{"id": "sm1"}],
+                "children": {
+                    "attached": [
+                        {
+                            "id": "c1",
+                            "title": "子",
+                            "children": {"attached": [{"id": "c2", "title": "孙"}]},
+                        },
+                        42,
+                    ],
+                    "detached": [{"id": "d1"}],
+                    "summary": [{"id": "sm2"}],
+                },
+            },
+            "relationships": [
+                {"end1": "r", "end2": "c1", "title": "关联"},
+                {"end1": "r"},
+            ],
+        }
+    ]
+    monkeypatch.setitem(sys.modules, "xmindparser", fake)
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    document = XMindParserLibAdapter().parse(legacy_file)
+
+    sheet = document.sheets[0]
+    assert sheet.title == "Sheet 1"
+    assert sheet.root.title == "根"
+    assert sheet.root.notes == "备注"
+    assert sheet.root.labels == ["标签"]
+    assert sheet.root.markers == ["priority-1", "star"]
+    assert sheet.root.hyperlinks == ["https://example.com"]
+    assert [child.title for child in sheet.root.children] == ["子"]
+    assert sheet.root.children[0].children[0].title == "孙"
+    assert [relationship.title for relationship in sheet.relationships] == ["关联"]
+    joined = " ".join(document.warnings)
+    assert "2 个 boundary" in joined
+    assert "2 个 summary" in joined
+    assert "1 个 detached" in joined
+    assert "1 个 异常结构" in joined
+
+
+def test_xmindparser_adapter_rejects_empty_output(
+    legacy_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = types.ModuleType("xmindparser")
+    fake.config = {}
+    fake.xmind_to_dict = lambda _path: []
+    monkeypatch.setitem(sys.modules, "xmindparser", fake)
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    with pytest.raises(ParseError, match="没有可转换的 Sheet"):
+        XMindParserLibAdapter().parse(legacy_file)
+
+
+def test_xmindparser_adapter_wraps_library_errors(
+    legacy_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = types.ModuleType("xmindparser")
+    fake.config = {}
+    fake.xmind_to_dict = lambda _path: (_ for _ in ()).throw(RuntimeError("boom"))
+    monkeypatch.setitem(sys.modules, "xmindparser", fake)
+    monkeypatch.setattr(XMindParserLibAdapter, "available", staticmethod(lambda: True))
+
+    with pytest.raises(ParseError, match="xmindparser 解析失败"):
+        XMindParserLibAdapter().parse(legacy_file)
+
+
+def test_xmindparser_detect_format_falls_back_to_none(
+    legacy_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.adapters import archive as archive_module
+
+    def broken(_path):
+        raise RuntimeError("bad archive")
+
+    monkeypatch.setattr(archive_module, "inspect_archive", broken)
+    assert XMindParserLibAdapter().detect_format(legacy_file) is None
