@@ -32,9 +32,9 @@ flowchart TD
 - **两种转换模式**：`tree` 完整保留父子结构；`flow` 在显式判断节点下把条件子节点合并为边标签，但关系端点会保留为可见节点，避免丢失虚线关系。
 - **批量可靠**：单文件 / 目录 / 递归扫描；单个文件损坏不会中断整个批次。
 - **Obsidian 友好**：YAML front matter、按 Sheet 分节、Mermaid 代码块、节点 ID 映射表、备注与标签。
-- **安全**：默认不覆盖已有文件（内容完全一致时直接跳过，其余冲突生成 `name (2).md`）；单个源文件的多产物先暂存再统一提交，中途失败会回滚该文件的已覆盖产物；批次按文件逐个提交，失败文件不影响其他文件；同一次运行内的同名输出会自动编号并写入警告，磁盘上已存在的文件只会顺延编号、不会被覆盖；源文件全程只读。启用报告时会预先预留 `conversion-report.json`，避免覆盖 JSON IR。
-- **结构自检**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、条件分支数量不足、关系标签/样式/重复数量变化会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。
-- **深层结构**：解析、归一化和图构建都用显式栈（XML/JSON 遍历同样不递归），1000 层以上的嵌套不再触发 `RecursionError`；只有非内置的 `xmindparser` 库或超深 JSON 解码仍受各自实现限制。
+- **安全**：默认不覆盖已有文件（内容完全一致时直接跳过，其余冲突生成 `name (2).md` 并写入“已存在同名输出”警告，提示改用 `--overwrite`）；单个源文件的多产物先暂存再统一提交，中途失败会回滚该文件的已覆盖产物；批次按文件逐个提交，失败文件不影响其他文件；源文件全程只读。启用报告时会预先预留 `conversion-report.json`，避免覆盖 JSON IR。
+- **结构校验**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、条件分支数量不足、关系标签/样式/重复数量变化会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。校验复用构建器的条件展开函数，保证的是“图与 IR 自洽”，不能替代对展开算法本身的独立验证。
+- **深层结构**：解析、归一化、图构建与拆图都用显式栈（XML/JSON 遍历同样不递归），1000 层以上的嵌套不再触发 `RecursionError`；只有非内置的 `xmindparser` 库或超深 JSON 解码仍受各自实现限制。
 - **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
 - **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `expat` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
 
@@ -278,8 +278,10 @@ overwrite = false         # 默认不覆盖已有文件；内容完全一致时�
 recursive = false
 include_id_map = true     # 笔记内附 XMind ID -> Mermaid ID 映射表
 include_timestamp = false # 关闭以保持输出可复现
-split_large_sheets = true # 超过 max_nodes_per_graph 时按顶层分支拆图
+split_large_sheets = true # 超过任一上限时按分支递归拆图
 max_nodes_per_graph = 300
+max_edges_per_graph = 500   # Mermaid 默认 maxEdges，超过则整块不渲染
+max_chars_per_graph = 50000 # Mermaid 默认 maxTextSize
 empty_title_label = "（无标题）"
 backend = "auto"          # auto / builtin / xmindparser
 report = true
@@ -305,7 +307,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 | 容器 | 识别方式 | 支持 |
 |---|---|---|
-| XMind 8 | ZIP 内 `content.xml` | 主题层级、备注、标签、标记、超链接、Relationship |
+| XMind 8 | ZIP 内 `content.xml` | 主题层级、备注、标签、标记、超链接（`href` 与 `xlink:href` 两种写法）、Relationship |
 | XMind Zen / 2020+ | ZIP 内 `content.json` | 同上（JSON 结构） |
 | XMind 2026 | `content.json` + 元数据识别 | 同上（结构兼容，识别为最佳努力） |
 | 密码加密文件 | manifest 中的加密标记 | **不支持**，明确报错并跳过该文件 |
@@ -314,7 +316,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 - 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 与 topic 级 `summaries`（`children.summary` 仅在该数组缺失时兜底，避免重复计数）会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 按分组计入警告，Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
-- 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
+- 一个 Sheet 超过任意一道 Mermaid 上限（`max_nodes_per_graph` / `max_edges_per_graph` / `max_chars_per_graph`）时按**分支递归**拆成多个 Mermaid 块：顶层分支仍然过大就按它自己的分支继续拆；实在没有同级分支可拆（例如一条上千节点的长链）时，该块降级为**嵌套 Markdown 列表**并在警告区、日志和报告中说明，而不是输出一个 Obsidian 根本不会渲染的代码块。
 
 详细的容器结构与字段映射见 [docs/xmind-formats.md](docs/xmind-formats.md)。
 
@@ -325,7 +327,9 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 - **结构校验**：每个图写出前按边的端点、样式、标签和数量检查节点、父子边、条件分支与当前图内的关联关系，边端点也必须有效；不通过则该文件失败，不生成残缺笔记。拆图后跨块的关联关系无法绘制时，会在 Markdown 警告区、日志和报告中说明。
 - **写入策略**：单个源文件的多产物先写入同目录临时文件，再逐个 `os.replace`；覆盖前把原文件移到 `.bak`，该文件任一产物提交失败就整体回滚。`overwrite=false` 时用 `O_EXCL` 预占文件名，两个进程不会抢到同一个名字；目标文件内容与本次输出完全一致时跳过写入，重复运行不产生副本。暂存失败会清理已预占的空目标；进程崩溃仍可能遗留 `.*.tmp` / `.*.bak`，不会自动递归清理用户目录。
 - **批次隔离**：解析失败、加密、损坏、写入失败都只影响当前文件，报告里逐条记录；批次不承诺跨文件事务。
-- **路径与文件名**：清洗 Windows 非法字符与保留名，按 Unicode 码点、UTF-8 字节和 UTF-16 单元三重预算截断，保留源目录结构。
+- **路径与文件名**：清洗 Windows 非法字符与保留名；`#`、`^`、`[`、`]` 会被替换成全角字符，避免生成的笔记在 Obsidian 里无法被 `[[双链]]` 引用；按 Unicode 码点、UTF-8 字节和 UTF-16 单元三重预算截断每个片段，拼装完成的文件名再统一收敛到 200 字节以内（ext4 / APFS 单名上限 255），保留源目录结构。
+- **Mermaid 预算**：默认对齐 Mermaid 自身的 `maxEdges: 500` 与 `maxTextSize: 50000`。超限内容不会原样写进笔记：先拆图，拆不动再降级为列表，笔记里始终有可读内容。
+- **日志与报告位置**：默认写在输出目录下的 `logs/conversion.log` 与 `conversion-report.json`，便于和产物一起归档；如果输出目录就是 Vault 根目录，用 `--log-dir` 或 `[logging].dir` 指到库外。输入路径校验通过之后才会创建日志目录。
 - **输入资源边界**：ZIP 压缩包、条目数量、解压后总大小、单条目大小与压缩比均设上限；超限文件明确拒绝，不进行无界解压。
 
 ## 测试与质量

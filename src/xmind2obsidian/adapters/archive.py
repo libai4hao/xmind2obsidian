@@ -109,8 +109,13 @@ def _manifest_declares_encryption(payload: bytes) -> bool:
 
     A substring search flagged any file whose *path* mentions "encryption"
     (``attachments/encryption-diagram.png``) as password protected. Only the
-    element name counts. Malformed XML or a DOCTYPE falls back to the old
-    conservative substring check.
+    element name counts.
+
+    Malformed XML or a DOCTYPE (both abort expat) fall back to a byte match on
+    the element name itself, never on the bare word "encryption": the older
+    ``b"encryption" in payload`` fallback reintroduced exactly the false
+    positive this check exists to avoid, and marked a healthy map as
+    password-protected.
     """
     parser = expat.ParserCreate()
     found = False
@@ -131,13 +136,17 @@ def _manifest_declares_encryption(payload: bytes) -> bool:
     except _StopScan:
         return True
     except expat.ExpatError:
-        return found or b"encryption" in payload.lower()
+        return found or _ENCRYPTION_ELEMENT.search(payload) is not None
     return found
 
 
 #: Key that marks a password-protected entry; only *keys* count, never values,
 #: so an attachment called ``encryption-diagram.png`` is not mistaken for one.
 _ENCRYPTION_KEY = "encryption-data"
+#: Byte-level fallback for a manifest expat cannot parse: the element name is
+#: what matters, and the delimiter check keeps ``encryption-data`` from matching
+#: a longer tag such as ``encryption-data-v2``.
+_ENCRYPTION_ELEMENT = re.compile(rb"<\s*(?:[A-Za-z_][\w.\-]*:)?encryption-data(?=[\s/>]|$)")
 _MAX_MANIFEST_NODES = 10000
 
 
@@ -229,7 +238,11 @@ def inspect_archive(path: Path) -> ArchiveInfo:
         return inspect_zip(zf, path)
 
 
-_VERSION_TOKEN = re.compile(r"(?<![0-9])(?:2026\b|2[6-9]\.)")
+#: A version counts as the 2026 flavour only when the release number itself is
+#: 2026 (``2026.1``) or its two-digit form (``26.01``). Matching ``2[6-9]\.``
+#: anywhere in the string read ``2.27.0`` / ``3.4.27.1`` — ordinary build
+#: numbers whose minor component happens to start with 27 — as 2026.
+_VERSION_TOKEN = re.compile(r"^\s*v?(?:2026|26)(?:[.\-_+ ]|$)", re.IGNORECASE)
 
 
 def _version_string(raw: dict) -> str | None:

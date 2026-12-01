@@ -162,10 +162,17 @@ def test_split_covers_every_node_exactly_once(realistic_zen_file: Path, tmp_path
     blocks = _mermaid_blocks(text)
     assert len(blocks) > 1
     ids = [node_id for block in blocks for node_id in _node_ids(block)]
-    # Every block gets its own id range and repeats the root, so nothing is
-    # numbered twice and nothing is dropped.
+    # Every block gets its own id range, so nothing is numbered twice.
     assert len(ids) == len(set(ids))
-    assert len(ids) == 42 + len(blocks) - 1
+
+    sheet = load_document(realistic_zen_file, options).sheets[0]
+    graphs = build_sheet_graphs(sheet, options)
+    # Blocks repeat the path from the central topic down to their own branch, so
+    # a topic may appear in several blocks — but no topic may be missing.
+    covered = set().union(*(graph.scope_ids for graph in graphs))
+    assert covered == set(sheet.nodes)
+    for graph in graphs:
+        assert validate_graph(sheet, graph) == []
 
 
 def test_second_run_is_byte_identical_and_adds_no_copies(

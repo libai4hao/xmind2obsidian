@@ -245,6 +245,16 @@ class XMindLegacyAdapter(XMindParserAdapter):
         href = (element.get("href") or "").strip()
         if href:
             links.append(href)
+        # XMind 8 writes the link as ``xlink:href``; ElementTree expands the
+        # prefix into ``{http://www.w3.org/1999/xlink}href``. Reading only the
+        # bare ``href`` attribute silently dropped every link of a real XMind 8
+        # export, while the fixtures (which used the bare form) kept passing.
+        for name, value in element.attrib.items():
+            if name == "href" or not name.endswith("}href"):
+                continue
+            link = (value or "").strip()
+            if link and link not in links:
+                links.append(link)
         extensions = _first_child(element, "extensions")
         if extensions is not None:
             for extension in _child_elements(extensions, "extension"):

@@ -60,6 +60,11 @@ def _xml(value: str) -> str:
 def _topic_xml(topic: dict, indent: int) -> list[str]:
     pad = "  " * indent
     attrs = f' id="{_xml(topic["id"])}"' if topic.get("id") else ""
+    # XMind 8 stores hyperlinks as ``xlink:href`` on the topic, never as a bare
+    # ``href``. The fixture can produce both so a regression in either form is
+    # caught.
+    for link in topic.get("xlink_hyperlinks") or []:
+        attrs += f' xlink:href="{_xml(link)}"'
     lines = [f"{pad}<topic{attrs}>", f"{pad}  <title>{_xml(topic['title'])}</title>"]
 
     if topic.get("notes"):
@@ -100,7 +105,8 @@ def write_legacy_xmind(path: Path, sheets: list[dict]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
-        '<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" version="2.0">',
+        '<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0">',
     ]
     for index, sheet in enumerate(sheets, start=1):
         lines.append(f'  <sheet id="{sheet.get("id", f"sheet-{index}")}">')

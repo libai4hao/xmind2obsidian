@@ -11,6 +11,12 @@ from pathlib import Path
 from ..core.errors import OutputWriteError
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+#: Characters Obsidian's own links cannot carry: ``#`` starts a heading anchor,
+#: ``^`` a block reference, and ``[`` / ``]`` terminate the ``[[...]]`` pair, so
+#: ``C# [notes] ^ref.md`` could never be linked from another note. They are
+#: mapped to full-width lookalikes to keep the title readable (``|`` is already
+#: dropped above as a Windows-invalid character).
+_OBSIDIAN_UNSAFE = str.maketrans({"#": "＃", "^": "＾", "[": "［", "]": "］"})
 _RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -38,6 +44,9 @@ _RESERVED_NAMES = {
 _MAX_STEM = 90
 _MAX_STEM_BYTES = 110
 _MAX_STEM_UTF16_UNITS = 110
+#: ext4 / APFS cap a single name at 255 bytes; leave room for the ``(999)`` that
+#: the collision allocator may append.
+_MAX_NAME_BYTES = 200
 
 
 def _truncate_component(value: str, max_length: int) -> str:
@@ -51,8 +60,9 @@ def _truncate_component(value: str, max_length: int) -> str:
 
 
 def sanitize_filename(name: str, *, fallback: str = "未命名", max_length: int = _MAX_STEM) -> str:
-    """Make a sheet / file title safe on Windows, macOS and Linux."""
-    cleaned = _INVALID_CHARS.sub(" ", name or "")
+    """Make a sheet / file title safe on Windows, macOS, Linux and Obsidian."""
+    cleaned = (name or "").translate(_OBSIDIAN_UNSAFE)
+    cleaned = _INVALID_CHARS.sub(" ", cleaned)
     cleaned = " ".join(cleaned.split()).strip(" .")
     cleaned = _truncate_component(cleaned, max_length)
     if not cleaned:
@@ -70,6 +80,24 @@ def unique_path(path: Path, *, start: int = 2, limit: int = 999) -> Path:
         if not candidate.exists():
             return candidate
     raise OutputWriteError(f"无法为 {path.name} 找到可用的文件名")
+
+
+def fit_filename(path: Path, *, max_bytes: int = _MAX_NAME_BYTES) -> Path:
+    """Trim the stem until the whole file name fits ``max_bytes`` of UTF-8.
+
+    Every component is already budgeted on its own, but the assembled name is
+    ``<stem> - <sheet> - <branch>.mmd``: three budgets stack into ~330 bytes and
+    ext4 / APFS refuse anything past 255. The assembled name is what has to fit.
+    """
+    name = path.name
+    if len(name.encode("utf-8")) <= max_bytes:
+        return path
+    suffix = path.suffix
+    budget = max_bytes - len(suffix.encode("utf-8"))
+    stem = path.stem
+    while stem and len(stem.encode("utf-8")) > budget:
+        stem = stem[:-1]
+    return path.with_name(f"{stem.rstrip(' .') or '未命名'}{suffix}")
 
 
 def atomic_write_text(path: str | Path, content: str, *, overwrite: bool = False) -> Path:
@@ -165,7 +193,11 @@ def commit_staged(staged: list[StagedOutput]) -> list[Path]:
             raise OutputWriteError(f"输出路径是目录：{stage.target}")
         backup: Path | None = None
         try:
-            if stage.target.exists():
+            # A reserved target is our own empty O_EXCL placeholder: renaming it
+            # aside would leave the name free for a concurrent run in that
+            # instant, which is exactly what the reservation exists to prevent.
+            # Only a pre-existing file needs the move-to-``.bak`` treatment.
+            if stage.target.exists() and not stage.reserved:
                 backup = stage.target.with_name(f".{stage.target.name}.{os.getpid()}.bak")
                 os.replace(stage.target, backup)
             os.replace(stage.temp, stage.target)

@@ -543,7 +543,9 @@ def test_code_span_filename_keeps_plain_brackets(tmp_path: Path) -> None:
         tmp_path / "a[b].xmind", [{"id": "s", "title": "S", "root": {"id": "r", "title": "x"}}]
     )
     assert convert_file(path, tmp_path / "out", ConvertOptions()).success
-    text = (tmp_path / "out" / "a[b].md").read_text(encoding="utf-8")
+    # The source name is quoted verbatim in the note; only the *output* file name
+    # swaps the bracket for its full-width form so the note stays linkable.
+    text = (tmp_path / "out" / "a［b］.md").read_text(encoding="utf-8")
     assert "`a[b].xmind`" in text
     assert "- 原始文件：`a[b].xmind`" in text
 

@@ -35,6 +35,8 @@ _HASH_TOKEN = re.compile(r"(^|(?<=\s))#(?=\S)")
 #: setext heading and restyle the line above it.
 _BLOCK_RULE = re.compile(r"^(\s*)([-=*_])(?:\s*\2){2,}\s*$")
 _LEADING_PIPE = re.compile(r"^(\s*)\|")
+#: How deep the degraded outline is indented; deeper levels keep their number.
+_MAX_LIST_INDENT = 8
 
 
 def _escape_text(value: str) -> str:
@@ -188,6 +190,9 @@ class MarkdownExporter(Exporter):
             if split:
                 block = graph.block_title or "未命名分支"
                 lines.extend([f"### 分支：{_heading(block)}", ""])
+            if graph.fallback:
+                lines.extend(self._fallback_block(sheet, graph))
+                continue
             lines.extend(["```mermaid", self.renderer.render(graph), "```", ""])
 
         lines.extend(["### 转换信息", ""])
@@ -201,7 +206,10 @@ class MarkdownExporter(Exporter):
         lines.append(f"- 关联关系：{sheet.relationship_count}")
         lines.append(f"- 转换模式：{self.options.mode}")
         if split:
-            lines.append(f"- 图表分块：{len(graphs)}（按顶层分支拆分）")
+            lines.append(f"- 图表分块：{len(graphs)}（按分支递归拆分）")
+        degraded = [graph for graph in graphs if graph.fallback]
+        if degraded:
+            lines.append(f"- 降级为列表的块：{len(degraded)}（超出 Mermaid 上限且无法继续拆分）")
         lines.append("")
 
         if self.options.include_id_map:
@@ -212,10 +220,56 @@ class MarkdownExporter(Exporter):
         return lines
 
     # ------------------------------------------------------------- sub-sections
+    @staticmethod
+    def _fallback_block(sheet: Sheet, graph: Graph) -> list[str]:
+        """Render an oversized block as a nested list so no content is lost.
+
+        Mermaid refuses the whole code block once ``maxEdges`` (500) or
+        ``maxTextSize`` (50000) is exceeded, so a diagram that cannot be split
+        any further is written as an indented outline plus its relationships.
+        """
+        lines = [
+            f"> 该块超出 Mermaid 渲染上限：{_escape_inline(graph.fallback_reason)}。"
+            "已降级为嵌套列表，内容不丢失。",
+            "",
+        ]
+        scope = graph.scope_ids
+        in_block = [node for node in sheet.iter_nodes() if node.id in scope]
+        if not in_block:
+            return [*lines, ""]
+        base = min(node.depth for node in in_block)
+        for node in in_block:
+            level = max(0, node.depth - base)
+            indent = "  " * min(level, _MAX_LIST_INDENT)
+            marker = f" 〔L{level + 1}〕" if level > _MAX_LIST_INDENT else ""
+            title = _escape_inline(" ".join(node.title.split())) or "（无标题）"
+            lines.append(f"{indent}- {title}{marker}")
+        lines.append("")
+
+        relations = [
+            relationship
+            for relationship in sheet.relationships
+            if relationship.source_id in scope and relationship.target_id in scope
+        ]
+        if relations:
+            lines.extend(["关联关系：", ""])
+            for relationship in relations:
+                source = sheet.nodes.get(relationship.source_id)
+                target = sheet.nodes.get(relationship.target_id)
+                if source is None or target is None:
+                    continue
+                source_title = _escape_inline(" ".join(source.title.split()))
+                target_title = _escape_inline(" ".join(target.title.split()))
+                label = _escape_inline(" ".join((relationship.title or "").split()))
+                suffix = f"（{label}）" if label else ""
+                lines.append(f"- {source_title} → {target_title}{suffix}")
+            lines.append("")
+        return lines
+
     def _id_map(self, sheet: Sheet, graphs: list[Graph]) -> list[str]:
         mapping: dict[str, list[tuple[str, str]]] = {}
         for graph in graphs:
-            block = graph.block_title or "-"
+            block = (graph.block_title or "-") + ("（列表）" if graph.fallback else "")
             for node in graph.nodes:
                 mapping.setdefault(node.internal_id, []).append((block, node.id))
 

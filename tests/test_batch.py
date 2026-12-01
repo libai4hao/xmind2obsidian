@@ -117,7 +117,7 @@ def test_large_sheet_is_split_by_top_level_branch(tmp_path: Path) -> None:
     text = (tmp_path / "out" / "big.md").read_text(encoding="utf-8")
     assert result.success
     assert text.count("### 分支：") == 3
-    assert "- 图表分块：3（按顶层分支拆分）" in text
+    assert "- 图表分块：3（按分支递归拆分）" in text
 
 
 def test_report_json_structure(tmp_path: Path, legacy_file: Path) -> None:
@@ -201,16 +201,12 @@ def test_split_graph_warns_about_cross_branch_relationship(tmp_path: Path) -> No
     assert "N0009" in text
 
 
-def test_single_branch_over_threshold_warns_without_splitting(tmp_path: Path) -> None:
-    root = {
-        "title": "根",
-        "children": [
-            {
-                "title": "唯一分支",
-                "children": [{"title": f"N{i}"} for i in range(30)],
-            }
-        ],
-    }
+def test_single_chain_over_threshold_degrades_to_list(tmp_path: Path) -> None:
+    """A map with no branch to split at must not keep an unrenderable diagram."""
+    node: dict = {"title": "N29"}
+    for index in range(28, -1, -1):
+        node = {"title": f"N{index}", "children": [node]}
+    root = {"title": "根", "children": [node]}
     file = write_zen_xmind(tmp_path / "single.xmind", [{"title": "S", "root": root}])
 
     result = convert_file(
@@ -220,10 +216,14 @@ def test_single_branch_over_threshold_warns_without_splitting(tmp_path: Path) ->
     )
 
     assert result.success
-    assert any("顶层分支不足" in warning for warning in result.warnings)
+    assert any("降级为嵌套列表" in warning for warning in result.warnings)
     text = (tmp_path / "out" / "single.md").read_text(encoding="utf-8")
-    assert "顶层分支不足" in text
-    assert text.count("```mermaid") == 1
+    assert "降级为嵌套列表" in text
+    # no Mermaid block at all: Obsidian would refuse to render it anyway
+    assert "```mermaid" not in text
+    # and the content is still there
+    for index in range(30):
+        assert f"N{index}" in text
 
 
 def test_multi_format_failure_does_not_leave_unreported_output(

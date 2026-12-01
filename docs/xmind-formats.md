@@ -54,7 +54,7 @@ ZIP 损坏、非 ZIP 抛 `CorruptedFileError`；后缀不是 `.xmind` 在入口�
 | `TopicNode.notes` | `topic/notes/plain`，缺失时取 `notes/html` 并清洗为纯文本（去标签、`<br>` 转换行） |
 | `labels` | `topic/labels/label` |
 | `markers` | `topic/marker-refs/marker-ref@marker-id` |
-| `hyperlinks` | `topic@href` 与 `extensions/extension` 中 provider 含 hyperlink 的 `content` |
+| `hyperlinks` | `topic@href`、`topic@{http://www.w3.org/1999/xlink}href`（即真实导出里的 `xlink:href`），以及 `extensions/extension` 中 provider 含 hyperlink 的 `content` |
 | `children` | `children/topics[@type=attached]/topic`，保持原顺序 |
 | `Relationship` | `relationships/relationship` 的 `end1` / `end2` / `title`（也兼容 `end-1` / `end-2`） |
 

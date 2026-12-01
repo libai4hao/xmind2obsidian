@@ -122,12 +122,18 @@ def test_malformed_manifest_keeps_conservative_behaviour() -> None:
     assert not _manifest_declares_encryption(b"<manifest><file-entry")
 
 
-def test_doctype_manifest_falls_back_to_substring_check() -> None:
+def test_doctype_manifest_matches_the_element_not_the_word() -> None:
+    """A DOCTYPE abort must not turn an attachment path into "encrypted"."""
     doctype = b'<?xml version="1.0"?><!DOCTYPE manifest [<!ENTITY x "y">]>'
     clean = doctype + b'<manifest><file-entry full-path="content.xml"/></manifest>'
-    hit = doctype + b'<manifest><file-entry full-path="attachments/encryption.png"/></manifest>'
+    attachment = (
+        doctype
+        + b'<manifest><file-entry full-path="attachments/encryption-diagram.png"/></manifest>'
+    )
+    encrypted = doctype + b'<manifest><encryption-data algorithm-name="AES"/></manifest>'
     assert not _manifest_declares_encryption(clean)
-    assert _manifest_declares_encryption(hit)
+    assert not _manifest_declares_encryption(attachment)
+    assert _manifest_declares_encryption(encrypted)
 
 
 def test_map_with_encryption_named_attachment_converts(tmp_path: Path) -> None:

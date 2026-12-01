@@ -34,6 +34,11 @@ class ConvertOptions:
     include_timestamp: bool = False
     split_large_sheets: bool = True
     max_nodes_per_graph: int = 300
+    #: Mermaid's own defaults are ``maxEdges: 500`` and ``maxTextSize: 50000``;
+    #: going past either makes Obsidian refuse to render the block, so the
+    #: builder splits (or degrades) before the diagram reaches the note.
+    max_edges_per_graph: int = 500
+    max_chars_per_graph: int = 50000
     empty_title_label: str = DEFAULT_EMPTY_TITLE
     backend: str = "auto"
     report: bool = True
@@ -60,3 +65,9 @@ class ConvertOptions:
             raise InvalidInputError("max_nodes_per_graph 必须是整数")
         if self.max_nodes_per_graph < 1:
             raise InvalidInputError("max_nodes_per_graph 必须大于 0")
+        for name in ("max_edges_per_graph", "max_chars_per_graph"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise InvalidInputError(f"{name} 必须是整数")
+            if value < 1:
+                raise InvalidInputError(f"{name} 必须大于 0")

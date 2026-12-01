@@ -7,6 +7,7 @@ labelled edges, but only underneath nodes already classified as decisions.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .mermaid_escaper import MermaidEscaper
@@ -49,6 +50,9 @@ class Graph:
     merged_ids: set[str] = field(default_factory=set)
     #: internal ids this graph is responsible for before condition merging
     scope_ids: set[str] = field(default_factory=set)
+    #: True when the block cannot be split any further and is too large for Mermaid
+    fallback: bool = False
+    fallback_reason: str = ""
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -88,7 +92,11 @@ class GraphBuilder:
         else:
             if branch_root not in sheet.nodes:
                 raise KeyError(f"分支根节点不存在：{branch_root}")
-            scope = {sheet.root_id}
+            # Every block keeps the path from the central topic down to its own
+            # branch root: a block split three levels deep would otherwise lose
+            # the intermediate topics, and the structure check would flag them
+            # as missing.
+            scope = self._collect_ancestors(sheet, branch_root)
             self._collect_subtree(sheet, branch_root, scope)
 
         merged = self._collect_merged(sheet, scope)
@@ -181,17 +189,30 @@ class GraphBuilder:
 
     # ----------------------------------------------------------------- helpers
     @staticmethod
+    def _collect_ancestors(sheet: Sheet, node_id: str) -> set[str]:
+        """``node_id`` plus its ancestors, up to and including the sheet root."""
+        path: set[str] = set()
+        current: str | None = node_id
+        while current and current not in path:
+            node = sheet.nodes.get(current)
+            if node is None:
+                break
+            path.add(current)
+            current = node.parent_id
+        path.add(sheet.root_id)
+        return path
+
+    @staticmethod
     def _collect_subtree(sheet: Sheet, node_id: str, bucket: set[str]) -> None:
+        seen: set[str] = set()
         stack = [node_id]
         while stack:
             current = stack.pop()
-            if current in bucket:
+            if current in seen or current not in sheet.nodes:
                 continue
+            seen.add(current)
             bucket.add(current)
-            node = sheet.nodes.get(current)
-            if node is None:
-                continue
-            stack.extend(node.children)
+            stack.extend(sheet.nodes[current].children)
 
     def _collect_merged(self, sheet: Sheet, scope: set[str]) -> set[str]:
         if self.mode != "flow":
@@ -247,8 +268,69 @@ def expand_condition_targets(
     return targets
 
 
-def build_sheet_graphs(sheet: Sheet, options: ConvertOptions) -> list[Graph]:
-    """Build one graph per sheet, or one graph per top-level branch when huge."""
+def _subtree_size(sheet: Sheet, node_id: str) -> int:
+    """Number of nodes below ``node_id`` (the node itself excluded)."""
+    node = sheet.nodes.get(node_id)
+    if node is None:
+        return 0
+    seen = {node_id}
+    stack = [child_id for child_id in node.children if child_id in sheet.nodes]
+    count = 0
+    while stack:
+        current = stack.pop()
+        if current in seen or current not in sheet.nodes:
+            continue
+        seen.add(current)
+        count += 1
+        stack.extend(sheet.nodes[current].children)
+    return count
+
+
+def estimate_text_size(graph: Graph) -> int:
+    """Rough rendered size, used when no renderer is injected.
+
+    The real gate belongs on the rendered text (see :func:`build_sheet_graphs`
+    and the renderer injected by the application layer); this estimate is only
+    the fallback for library callers that build graphs directly.
+    """
+    per_node = sum(len(node.label) + 24 for node in graph.nodes)
+    per_edge = sum(len(edge.label or "") + 24 for edge in graph.edges)
+    return per_node + per_edge + 32
+
+
+def _budget_violations(
+    graph: Graph, options: ConvertOptions, measure: Callable[[Graph], int]
+) -> list[str]:
+    """Human-readable list of Mermaid limits this block exceeds (empty = fits)."""
+    violations: list[str] = []
+    if graph.node_count > options.max_nodes_per_graph:
+        violations.append(f"{graph.node_count} 个节点（上限 {options.max_nodes_per_graph}）")
+    if graph.edge_count > options.max_edges_per_graph:
+        violations.append(f"{graph.edge_count} 条边（上限 {options.max_edges_per_graph}）")
+    chars = measure(graph)
+    if chars > options.max_chars_per_graph:
+        violations.append(f"{chars} 个字符（上限 {options.max_chars_per_graph}）")
+    return violations
+
+
+def build_sheet_graphs(
+    sheet: Sheet,
+    options: ConvertOptions,
+    *,
+    measure_chars: Callable[[Graph], int] | None = None,
+) -> list[Graph]:
+    """Build the blocks of one sheet, splitting until every block fits Mermaid.
+
+    A sheet that is too large is split by branch, recursively: a top-level
+    branch that is still too big is split by *its* branches, and so on. A block
+    that cannot be split any further (a single long chain) is marked
+    ``fallback`` and exported as a nested Markdown list, because a Mermaid
+    diagram past ``maxEdges`` / ``maxTextSize`` is not rendered at all.
+
+    ``measure_chars`` lets the caller measure the real rendered text; the
+    default is a conservative estimate.
+    """
+    measure = measure_chars or estimate_text_size
     engine = RuleEngine(options.rules)
     builder = GraphBuilder(
         rules=engine,
@@ -257,34 +339,92 @@ def build_sheet_graphs(sheet: Sheet, options: ConvertOptions) -> list[Graph]:
         empty_title_label=options.empty_title_label,
     )
 
-    total = sheet.node_count
-    root = sheet.nodes.get(sheet.root_id)
-    branches = [child_id for child_id in (root.children if root else []) if child_id in sheet.nodes]
-
-    if options.split_large_sheets and total > options.max_nodes_per_graph and len(branches) > 1:
-        graphs: list[Graph] = []
-        next_id = 1
-        for branch_id in branches:
-            branch_title = sheet.nodes[branch_id].title
-            graph = builder.build(
-                sheet, branch_root=branch_id, id_start=next_id, block_title=branch_title
+    if not options.split_large_sheets:
+        graph = builder.build(sheet, id_start=1)
+        violations = _budget_violations(graph, options, measure)
+        if violations:
+            graph.warnings.append(
+                f"Sheet「{sheet.title}」"
+                + "、".join(violations)
+                + "，已按 split_large_sheets=false "
+                "输出单图，Obsidian 可能无法渲染该代码块"
             )
-            next_id += graph.node_count
-            if graph.node_count > options.max_nodes_per_graph:
-                graph.warnings.append(
-                    f"分支「{branch_title}」仍有 {graph.node_count} 个节点，超过阈值"
-                )
-            graphs.append(graph)
-        _warn_unrepresented_relationships(sheet, graphs)
-        return graphs
+        return [graph]
 
-    graph = builder.build(sheet, id_start=1)
-    if total > options.max_nodes_per_graph:
-        graph.warnings.append(
-            f"Sheet「{sheet.title}」有 {total} 个节点，超过阈值 "
-            f"{options.max_nodes_per_graph}，但顶层分支不足，未拆分"
+    blocks: list[Graph] = []
+    cursor = [1]
+    _plan_block(sheet, builder, options, measure, sheet.root_id, "", blocks, cursor)
+
+    _warn_unrepresented_relationships(sheet, blocks)
+    return blocks
+
+
+def _plan_block(
+    sheet: Sheet,
+    builder: GraphBuilder,
+    options: ConvertOptions,
+    measure: Callable[[Graph], int],
+    block_root: str,
+    block_title: str,
+    blocks: list[Graph],
+    cursor: list[int],
+) -> None:
+    """Emit the blocks of ``block_root``'s subtree, splitting while they are too big.
+
+    Iterative on purpose: a 1500-level map is a valid input and walking it down
+    one branch at a time must not add a Python frame per level.
+    """
+    pending: list[tuple[str, str]] = [(block_root, block_title)]
+    while pending:
+        current_root, current_title = pending.pop()
+        node = sheet.nodes.get(current_root)
+        if node is None:
+            continue
+        children = [child_id for child_id in node.children if child_id in sheet.nodes]
+        over_nodes = 1 + _subtree_size(sheet, current_root) > options.max_nodes_per_graph
+
+        # Cheap pre-check: the node budget can be judged without building
+        # anything, which keeps a 10k-node map from being built at every level.
+        if over_nodes and len(children) > 1:
+            pending.extend((child, sheet.nodes[child].title) for child in reversed(children))
+            continue
+        if over_nodes and len(children) == 1:
+            # A single child is not a split point; walk down to where the map
+            # actually branches (or to a leaf, which will degrade).
+            pending.append((children[0], current_title))
+            continue
+
+        graph = builder.build(
+            sheet,
+            branch_root=None if current_root == sheet.root_id else current_root,
+            id_start=cursor[0],
+            block_title=current_title,
         )
-    return [graph]
+
+        violations = _budget_violations(graph, options, measure)
+        if not violations:
+            cursor[0] += graph.node_count
+            blocks.append(graph)
+            continue
+        if len(children) == 1:
+            # The edge / character budget is blown even though the node budget
+            # was fine: split one level deeper rather than emit a diagram
+            # Obsidian would drop.
+            pending.append((children[0], current_title))
+            continue
+        if len(children) > 1:
+            pending.extend((child, sheet.nodes[child].title) for child in reversed(children))
+            continue
+
+        cursor[0] += graph.node_count
+        label = current_title or sheet.title
+        graph.fallback = True
+        graph.fallback_reason = "、".join(violations)
+        graph.warnings.append(
+            f"「{label}」" + "、".join(violations) + "，且没有可继续拆分的同级分支，"
+            "已降级为嵌套列表（该块不生成 Mermaid 图）"
+        )
+        blocks.append(graph)
 
 
 def _warn_unrepresented_relationships(sheet: Sheet, graphs: list[Graph]) -> None:

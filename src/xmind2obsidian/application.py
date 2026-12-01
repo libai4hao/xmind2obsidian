@@ -32,6 +32,7 @@ from .infrastructure.file_writer import (
     StagedOutput,
     commit_staged,
     discard_staged,
+    fit_filename,
     sanitize_filename,
     stage_text,
 )
@@ -68,6 +69,14 @@ class OutputAllocator:
                 note = None
                 if in_run_conflict:
                     note = f"输出文件名冲突，{base.name} 已改用 {candidate.name}"
+                elif base.exists() and not overwrite:
+                    # The name was taken on disk, so this is either a re-run of a
+                    # changed map or a second source sharing a stem. Both used to
+                    # produce "name (2).md" without a word.
+                    note = (
+                        f"已存在同名输出 {base.name}，本次写入 {candidate.name}；"
+                        "若这是同一份导图的重跑，请加 --overwrite 覆盖旧文件"
+                    )
                 return candidate, note
         raise OutputWriteError(f"无法为 {base.name} 找到可用的输出文件名")
 
@@ -144,8 +153,11 @@ def convert_file(
         ).normalize(raw)
 
         graphs_by_sheet: dict[str, list[Graph]] = {}
+        renderer = MermaidRenderer()
         for sheet in document.sheets:
-            graphs = build_sheet_graphs(sheet, opts)
+            graphs = build_sheet_graphs(
+                sheet, opts, measure_chars=lambda graph: len(renderer.render(graph))
+            )
             for graph in graphs:
                 assert_valid_graph(sheet, graph, mode=opts.mode)
             graphs_by_sheet[sheet.id] = graphs
@@ -323,10 +335,10 @@ def _render_outputs(
                     sliced, source.name, {sheet.id: graphs_by_sheet[sheet.id]}
                 ).text
                 suffix = sanitize_filename(sheet.title, fallback=f"sheet {index}")
-                plans.append((output_root / f"{stem} - {suffix}.md", text))
+                plans.append((fit_filename(output_root / f"{stem} - {suffix}.md"), text))
         else:
             text = md_exporter.render(document, source.name, graphs_by_sheet).text
-            plans.append((output_root / f"{stem}.md", text))
+            plans.append((fit_filename(output_root / f"{stem}.md"), text))
 
     if fmt in ("mmd", "both"):
         multi_sheet = len(document.sheets) > 1
@@ -336,19 +348,24 @@ def _render_outputs(
             if multi_sheet:
                 suffix = " - " + sanitize_filename(sheet.title, fallback=f"sheet {index}")
             # A .mmd file holds exactly one diagram: a sheet split into several
-            # branch graphs becomes one file per graph.
+            # branch graphs becomes one file per graph. A degraded block has no
+            # diagram at all, so it is skipped (the note carries the list).
             for block_index, graph in enumerate(blocks, start=1):
+                if graph.fallback:
+                    continue
                 block_suffix = ""
                 if len(blocks) > 1:
                     block_suffix = " - " + sanitize_filename(
                         graph.block_title, fallback=f"branch {block_index}"
                     )
                 text = renderer.render(graph).rstrip() + "\n"
-                plans.append((output_root / f"{stem}{suffix}{block_suffix}.mmd", text))
+                plans.append(
+                    (fit_filename(output_root / f"{stem}{suffix}{block_suffix}.mmd"), text)
+                )
 
     if fmt == "json":
         payload = JsonIrExporter(opts).render(document, source.name).text
-        plans.append((output_root / f"{stem}.json", payload))
+        plans.append((fit_filename(output_root / f"{stem}.json"), payload))
 
     return plans
 

@@ -306,16 +306,18 @@ def test_cycles_and_dangling_references_terminate_without_extra_nodes() -> None:
     scope = set(sheet.nodes)
     bucket: set[str] = set()
     GraphBuilder._collect_subtree(sheet, branch_id, bucket)
-    # The dangling id is remembered as visited (so it is never re-walked) but it
-    # never turns into a node.
-    assert bucket == set(sheet.nodes) | {"ghost"}
+    # The dangling id is skipped without being walked, and it never enters the
+    # scope either: a phantom id in scope would be reported as a lost node by
+    # the structural check.
+    assert bucket == set(sheet.nodes)
+    assert "ghost" not in bucket
 
     graph = GraphBuilder().build(sheet)
 
     assert {node.internal_id for node in graph.nodes} == scope
 
 
-def test_branch_over_the_limit_still_warns() -> None:
+def test_branch_over_the_limit_is_split_one_level_deeper() -> None:
     root = RawTopic(
         title="大图",
         children=[
@@ -333,10 +335,16 @@ def test_branch_over_the_limit_still_warns() -> None:
 
     graphs = build_sheet_graphs(sheet, options)
 
-    big = next(graph for graph in graphs if graph.block_title == "超大分支")
-    assert any("超过阈值" in warning for warning in big.warnings)
-    # the block keeps the root plus the whole oversized branch
-    assert big.node_count == 12
+    # 超大分支 on its own is still too big, so it is split by *its* children
+    # instead of being emitted as one oversized diagram.
+    big = [graph for graph in graphs if graph.block_title.startswith("节点")]
+    assert len(big) == 10
+    for graph in big:
+        assert graph.node_count <= options.max_nodes_per_graph
+        assert not graph.fallback
+    # every topic still lands in exactly one block, plus the repeated path
+    covered = set().union(*(graph.scope_ids for graph in graphs))
+    assert covered == set(sheet.nodes)
 
 
 def test_relationship_inside_one_branch_is_still_drawn() -> None:
@@ -369,7 +377,7 @@ def test_relationship_inside_one_branch_is_still_drawn() -> None:
         )
     ]
 
-    graphs = build_sheet_graphs(sheet, ConvertOptions(max_nodes_per_graph=3))
+    graphs = build_sheet_graphs(sheet, ConvertOptions(max_nodes_per_graph=10))
 
     dashed = [edge for graph in graphs for edge in graph.edges if edge.style == "dashed"]
     assert len(dashed) == 1

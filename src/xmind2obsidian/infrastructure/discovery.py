@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 
 from ..core.errors import InputNotFoundError, InvalidInputError
@@ -13,11 +14,21 @@ _IGNORED_PREFIXES = ("._", "~$")
 _IGNORED_DIRS = {"__MACOSX"}
 
 
-def _is_noise(file: Path) -> bool:
+def _is_noise(file: Path, root: Path | None = None) -> bool:
+    """True for macOS resource forks, Office lock files and ``__MACOSX`` copies.
+
+    When ``root`` is given, only the part below it counts: testing the absolute
+    path dropped *every* file when the input directory itself lived under
+    ``__MACOSX`` (a map unzipped there converted to nothing at all).
+    """
     name = file.name
     if name.startswith(_IGNORED_PREFIXES):
         return True
-    return any(part in _IGNORED_DIRS for part in file.parts)
+    parts = file.parts
+    if root is not None:
+        with suppress(ValueError):
+            parts = file.relative_to(root).parts
+    return any(part in _IGNORED_DIRS for part in parts)
 
 
 def discover_xmind_files(input_path: str | Path, *, recursive: bool = False) -> list[Path]:
@@ -40,7 +51,7 @@ def discover_xmind_files(input_path: str | Path, *, recursive: bool = False) -> 
         (
             file
             for file in candidates
-            if file.is_file() and file.suffix.lower() == XMind_SUFFIX and not _is_noise(file)
+            if file.is_file() and file.suffix.lower() == XMind_SUFFIX and not _is_noise(file, path)
         ),
         key=lambda item: item.relative_to(path).as_posix().casefold(),
     )

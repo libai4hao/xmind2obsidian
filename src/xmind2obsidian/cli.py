@@ -87,6 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="超大 Sheet 按顶层分支拆图",
     )
     convert.add_argument("--max-nodes", type=int, help="单图节点上限（默认 300）")
+    convert.add_argument("--max-edges", type=int, help="单图边上限（默认 500，Mermaid 默认值）")
+    convert.add_argument(
+        "--max-chars", type=int, help="单图字符上限（默认 50000，Mermaid maxTextSize）"
+    )
     convert.add_argument("--backend", choices=VALID_BACKENDS, help="解析后端")
     convert.add_argument(
         "--report",
@@ -147,6 +151,11 @@ def _run_convert(args: argparse.Namespace) -> int:
 
     options = _overlay(options, args)
     options.validate()
+
+    # Validate the input before anything is created: the log directory used to be
+    # created (inside <output>/logs) even when the input path did not exist.
+    if not args.input.exists():
+        raise InputNotFoundError(f"输入路径不存在：{args.input}")
 
     target_log_dir = args.log_dir or log_dir or (args.output / "logs")
     logger = configure_logging(
@@ -255,6 +264,8 @@ def _overlay(options: ConvertOptions, args: argparse.Namespace) -> ConvertOption
         ("timestamp", "include_timestamp"),
         ("split_large_sheets", "split_large_sheets"),
         ("max_nodes", "max_nodes_per_graph"),
+        ("max_edges", "max_edges_per_graph"),
+        ("max_chars", "max_chars_per_graph"),
         ("backend", "backend"),
         ("report", "report"),
     ]
