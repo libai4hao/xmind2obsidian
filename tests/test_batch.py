@@ -248,3 +248,115 @@ def test_discovery_accepts_uppercase_suffix(tmp_path: Path, legacy_file: Path) -
     shutil.copy2(legacy_file, source)
 
     assert discover_xmind_files(source_dir) == [source]
+
+
+# ---------------------------------------------------------------------------
+# Application-layer failure paths
+# ---------------------------------------------------------------------------
+def test_allocator_gives_up_when_every_candidate_is_taken() -> None:
+    import pytest
+
+    from xmind2obsidian.application import OutputAllocator
+    from xmind2obsidian.core.errors import OutputWriteError
+
+    allocator = OutputAllocator()
+    allocator._free = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+
+    with pytest.raises(OutputWriteError, match="找到可用的输出文件名"):
+        allocator.allocate(Path("note.md"), overwrite=False)
+
+
+def test_reuse_identical_ignores_an_undecodable_file(tmp_path: Path) -> None:
+    from xmind2obsidian.application import OutputAllocator
+
+    target = tmp_path / "note.md"
+    target.write_bytes(b"\xff\xfe not utf-8")
+
+    assert OutputAllocator().reuse_identical(target, "content") is False
+
+
+def test_recursion_error_is_reported_per_file(tmp_path: Path, monkeypatch) -> None:
+
+    from xmind2obsidian import application
+
+    def explode(*_args, **_kwargs):
+        raise RecursionError("太深了")
+
+    monkeypatch.setattr(application, "parse_xmind", explode)
+    file = write_zen_xmind(tmp_path / "deep.xmind", [{"title": "S", "root": {"title": "根"}}])
+
+    result = application.convert_file(file, tmp_path / "out", ConvertOptions())
+
+    assert result.status == "failed"
+    assert "层级过深" in result.error
+    assert result.outputs == []
+
+
+def test_unexpected_error_is_logged_with_a_traceback(tmp_path: Path, monkeypatch) -> None:
+    from xmind2obsidian import application
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("意外")
+
+    monkeypatch.setattr(application, "parse_xmind", explode)
+    file = write_zen_xmind(tmp_path / "boom.xmind", [{"title": "S", "root": {"title": "根"}}])
+
+    result = application.convert_file(file, tmp_path / "out", ConvertOptions())
+
+    assert result.status == "failed"
+    assert result.error.startswith("RuntimeError: 意外")
+
+
+def test_directory_conversion_can_force_recursion(tmp_path: Path, zen_file: Path) -> None:
+    import shutil
+
+    from xmind2obsidian.application import convert_directory
+
+    nested = tmp_path / "src" / "子目录"
+    nested.mkdir(parents=True)
+    shutil.copy2(zen_file, nested / zen_file.name)
+
+    flat = convert_directory(tmp_path / "src", tmp_path / "flat", ConvertOptions())
+    deep = convert_directory(tmp_path / "src", tmp_path / "deep", ConvertOptions(), recursive=True)
+
+    assert flat.total_files == 0
+    assert deep.total_files == 1
+
+
+def test_source_outside_the_input_root_falls_back_to_the_output_root(
+    tmp_path: Path, zen_file: Path, monkeypatch
+) -> None:
+    from xmind2obsidian import application
+
+    def handler(_base: Path, recursive: bool = False) -> list[Path]:  # noqa: ARG001
+        return [zen_file]
+
+    monkeypatch.setattr(application, "discover_xmind_files", handler)
+
+    batch = application.convert_directory(
+        tmp_path / "missing-base", tmp_path / "out", ConvertOptions(preserve_subdirs=True)
+    )
+
+    assert batch.success_count == 1
+    assert batch.results[0].outputs == ["项目流程.md"]
+
+
+def test_output_outside_the_report_root_is_reported_by_name(tmp_path: Path, zen_file: Path) -> None:
+    from xmind2obsidian.application import convert_file as app_convert_file
+
+    result = app_convert_file(
+        zen_file, tmp_path / "out", ConvertOptions(), report_root=tmp_path / "elsewhere"
+    )
+
+    assert result.success
+    assert result.outputs == ["项目流程.md"]
+
+
+def test_multi_sheet_mmd_names_include_the_sheet(multi_sheet_legacy: Path, tmp_path: Path) -> None:
+    from xmind2obsidian.application import convert_file as app_convert_file
+
+    result = app_convert_file(
+        multi_sheet_legacy, tmp_path / "out", ConvertOptions(output_format="mmd")
+    )
+
+    assert sorted(result.outputs) == ["多Sheet - 网络配置.mmd", "多Sheet - 项目流程.mmd"]

@@ -208,3 +208,47 @@ def test_invalid_log_level_returns_two(
     assert code == 2
     assert "未知日志级别" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_os_error_outside_the_per_file_guard_exits_one(
+    tmp_path: Path, legacy_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(tmp_path / "vault"),
+            "--log-dir",
+            str(blocker / "logs"),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "错误：" in captured.err
+
+
+def test_info_prints_parser_warnings(
+    realistic_zen_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(["info", str(realistic_zen_file)])
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "警告：已忽略 1 个 summary 项" in captured.out
+
+
+def test_python_dash_m_entry_point_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+
+    monkeypatch.setattr("sys.argv", ["xmind2obsidian", "--version"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_module("xmind2obsidian", run_name="__main__")
+
+    assert excinfo.value.code == 0

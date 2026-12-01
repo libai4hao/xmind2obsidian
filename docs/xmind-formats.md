@@ -114,7 +114,7 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 | `children` | `children.attached` |
 | `Relationship` | `relationships[].end1Id` / `end2Id` / `title`（兼容 `end1` / `end2`） |
 
-`children.detached`、`children.summary` 与 topic 级 `boundaries`（JSON 里的 `boundaries` 数组）不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。`children.callout` 当前既不统计也不告警（适配器未读取该容器），与 XMind 8 的口径不同。
+`children.detached`、`children.summary`、topic 级 `boundaries`（JSON 里的 `boundaries` 数组）与 topic 级 `summaries` 不进入图，按类型汇总警告；topic 没有 `children` 时同样统计边界。summary 的计数与 XMind 8 同口径：以 topic 级 `summaries` 数组为准，数组缺失时才回退统计 `children.summary`，两处并存也不会重复计数。`children.callout` 当前既不统计也不告警（适配器未读取该容器），与 XMind 8 的口径不同。
 `labels` 必须是字符串数组；容器类型错误或数组内存在非字符串时，非法项被忽略并汇总告警。`relationships` 必须是对象数组；非对象项、缺少端点或端点无法解析的项会被丢弃并汇总告警，不会静默消失。`xmindparser` 适配器对转换后的数据执行同样的字段校验。
 `content.json` 无法按 UTF-8 JSON 解析时抛 `ParseError`，提示可能加密或损坏。
 

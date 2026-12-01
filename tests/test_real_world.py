@@ -1,0 +1,218 @@
+"""End-to-end tests on files shaped exactly like real XMind app exports.
+
+The minimal fixtures in ``conftest`` describe *structures*; these tests add the
+noise a real export carries — theme/style blocks, a compatibility ``content.xml``
+stub next to the real ``content.json``, rich-text notes, markers, summaries and
+boundaries, an unbalanced map, six nesting levels. Everything here is generated
+on the fly, so the repository still ships no binary samples.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from xmind2obsidian import ConvertOptions, convert_directory, convert_file
+from xmind2obsidian.adapters import detect_format, parse_xmind
+from xmind2obsidian.core.graph_builder import build_sheet_graphs
+from xmind2obsidian.core.validation import validate_graph
+from xmind_fixtures import (
+    count_raw_topics,
+    load_document,
+    write_realistic_zen_xmind,
+)
+
+
+def _mermaid_blocks(text: str) -> list[str]:
+    return re.findall(r"```mermaid\n(.*?)```", text, re.S)
+
+
+def _node_ids(block: str) -> list[str]:
+    return re.findall(r"^ {4}(N\d+)\[", block, re.M)
+
+
+def test_real_shaped_export_keeps_every_topic(realistic_zen_file: Path) -> None:
+    document = parse_xmind(realistic_zen_file)
+    ir = load_document(realistic_zen_file)
+
+    assert document.source_format == "xmind_zen"
+    assert len(document.sheets) == 1
+    assert document.sheets[0].title == "导图 1"
+    assert count_raw_topics(document) == 42
+    assert ir.sheets[0].node_count == 42
+
+
+def test_compatibility_stub_xml_never_shortens_the_map(tmp_path: Path) -> None:
+    """The stub XML holds 15 topics; losing it must not change the result."""
+    with_stub = write_realistic_zen_xmind(tmp_path / "with.xmind", include_stub_xml=True)
+    without_stub = write_realistic_zen_xmind(tmp_path / "without.xmind", include_stub_xml=False)
+
+    assert count_raw_topics(parse_xmind(with_stub)) == 42
+    assert count_raw_topics(parse_xmind(without_stub)) == 42
+
+    first = convert_file(with_stub, tmp_path / "a", ConvertOptions())
+    second = convert_file(without_stub, tmp_path / "b", ConvertOptions())
+    assert first.status == "success" and second.status == "success"
+    assert first.nodes == second.nodes == 42
+
+
+def test_topic_level_summaries_and_boundaries_are_reported(realistic_zen_file: Path) -> None:
+    """XMind 2020+ stores summaries next to the children, not inside them."""
+    warnings = parse_xmind(realistic_zen_file).warnings
+
+    assert "已忽略 1 个 boundary 项（不参与流程图）" in warnings
+    assert "已忽略 1 个 summary 项（不参与流程图）" in warnings
+
+
+def test_summary_range_and_summary_topic_are_counted_once(tmp_path: Path) -> None:
+    """Both containers present must stay one summary, not two."""
+    content = json.dumps(
+        [
+            {
+                "id": "s",
+                "title": "导图 1",
+                "rootTopic": {
+                    "id": "r",
+                    "title": "根",
+                    "summaries": [{"id": "sm1", "range": "(0,1)", "topicId": "sm-topic"}],
+                    "children": {
+                        "attached": [{"id": "c1", "title": "子"}],
+                        "summary": [{"id": "sm-topic", "title": "小结"}],
+                    },
+                },
+            }
+        ],
+        ensure_ascii=False,
+    )
+    path = tmp_path / "summary.xmind"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.json", content)
+
+    warnings = parse_xmind(path).warnings
+
+    assert [warning for warning in warnings if "summary" in warning] == [
+        "已忽略 1 个 summary 项（不参与流程图）"
+    ]
+
+
+def test_markers_labels_and_links_reach_the_note(realistic_zen_file: Path, tmp_path: Path) -> None:
+    result = convert_file(realistic_zen_file, tmp_path / "out", ConvertOptions())
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+
+    assert "标记：symbol-attention" in text
+    assert "标记：star-red" in text
+    assert "标记：c_symbol_heart" in text
+    assert "标签：样式、重点" in text
+    assert "链接：https://cn.vuejs.org/guide/" in text
+
+
+def test_rich_text_notes_become_plain_text(realistic_zen_file: Path, tmp_path: Path) -> None:
+    result = convert_file(realistic_zen_file, tmp_path / "out", ConvertOptions())
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+
+    assert "渲染列表时使用 v-for，记得加 :key。" in text
+    assert "<b>" not in text
+    assert "在某一时刻会自动执行的函数（也叫钩子函数）" in text
+
+
+def test_mermaid_hostile_text_is_escaped_but_kept_readable(
+    realistic_zen_file: Path, tmp_path: Path
+) -> None:
+    result = convert_file(realistic_zen_file, tmp_path / "out", ConvertOptions())
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+
+    # Interpolation braces are legal inside a quoted label and stay as written.
+    assert '["插值表达式{{xxx}}"]' in text
+    # Angle brackets and quotes must not reach the Mermaid parser raw.
+    assert "示例：#lt;span v-html=#quot;rawHtml#quot;#gt;#lt;/span#gt;" in text
+    assert '<span v-html="rawHtml">' not in text
+
+
+def test_deepest_topic_keeps_its_depth_and_id(realistic_zen_file: Path, tmp_path: Path) -> None:
+    sheet = load_document(realistic_zen_file).sheets[0]
+    deepest = max(sheet.nodes.values(), key=lambda node: node.depth)
+    assert deepest.depth == 5
+    assert deepest.title == '示例：<span v-html="rawHtml"></span>'
+
+    result = convert_file(realistic_zen_file, tmp_path / "out", ConvertOptions())
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+    assert f"| {deepest.source_id} |" in text
+
+
+def test_every_rendered_graph_passes_the_structure_check(realistic_zen_file: Path) -> None:
+    for mode in ("tree", "flow"):
+        options = ConvertOptions(mode=mode)
+        sheet = load_document(realistic_zen_file, options).sheets[0]
+        graphs = build_sheet_graphs(sheet, options)
+        assert graphs
+        for graph in graphs:
+            assert validate_graph(sheet, graph, mode=mode) == []
+
+
+def test_split_covers_every_node_exactly_once(realistic_zen_file: Path, tmp_path: Path) -> None:
+    options = ConvertOptions(max_nodes_per_graph=10)
+    result = convert_file(realistic_zen_file, tmp_path / "out", options)
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+
+    blocks = _mermaid_blocks(text)
+    assert len(blocks) > 1
+    ids = [node_id for block in blocks for node_id in _node_ids(block)]
+    # Every block gets its own id range and repeats the root, so nothing is
+    # numbered twice and nothing is dropped.
+    assert len(ids) == len(set(ids))
+    assert len(ids) == 42 + len(blocks) - 1
+
+
+def test_second_run_is_byte_identical_and_adds_no_copies(
+    realistic_zen_file: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    convert_file(realistic_zen_file, out, ConvertOptions())
+    first = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in out.glob("*.md")}
+
+    convert_file(realistic_zen_file, out, ConvertOptions())
+    second = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in out.glob("*.md")}
+
+    assert first == second
+    assert len(second) == 1
+
+
+def test_batch_with_same_sheet_titles_keeps_both_notes(
+    realistic_zen_dir: Path, tmp_path: Path
+) -> None:
+    batch = convert_directory(realistic_zen_dir, tmp_path / "out", ConvertOptions(recursive=True))
+
+    assert batch.total_files == 2
+    assert batch.success_count == 2
+    written = sorted(path.name for path in (tmp_path / "out").rglob("*.md"))
+    assert written == ["02_基础语法.md", "03_组件相关语法.md"]
+
+
+def test_mmd_output_holds_one_diagram_per_file(realistic_zen_file: Path, tmp_path: Path) -> None:
+    result = convert_file(
+        realistic_zen_file, tmp_path / "out", ConvertOptions(output_format="both")
+    )
+    assert len(result.outputs) == 2
+
+    mmd = next(path for path in (tmp_path / "out").glob("*.mmd"))
+    text = mmd.read_text(encoding="utf-8")
+    assert text.count("flowchart ") == 1
+    assert text.startswith("flowchart TD")
+
+
+def test_plain_metadata_object_is_not_read_as_2026(realistic_zen_file: Path) -> None:
+    assert detect_format(realistic_zen_file).value == "xmind_zen"
+
+
+def test_optional_backend_agrees_on_a_real_shaped_file(realistic_zen_file: Path) -> None:
+    pytest.importorskip("xmindparser", reason="需要安装可选后端 xmindparser")
+
+    builtin = count_raw_topics(parse_xmind(realistic_zen_file))
+    library = count_raw_topics(parse_xmind(realistic_zen_file, backend="xmindparser"))
+
+    assert builtin == library == 42

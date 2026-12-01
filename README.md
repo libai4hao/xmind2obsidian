@@ -312,7 +312,7 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 明确不处理或降级的内容：
 
-- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 按分组计入警告，Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 与 topic 级 `summaries`（`children.summary` 仅在该数组缺失时兜底，避免重复计数）会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 按分组计入警告，Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
 - 一个 Sheet 节点数超过 `max_nodes_per_graph` 时，按**顶层分支**拆成多个 Mermaid 块；单个分支仍然过大时只给出警告。
 
@@ -335,13 +335,23 @@ python -m pytest              # 单元 + 集成 + golden 回归
 python -m ruff check .
 python -m ruff format --check .
 python -m coverage run --branch -m pytest
-python -m coverage report     # 全包（含 xmindparser 适配器）门槛 90%
+python -m coverage report     # 全包（含 xmindparser 适配器）门槛 95%
 # CI：ubuntu 3.11/3.12/3.13 + windows 3.12 + 安装 .[xmindparser] 的 optional-backend 任务
 ```
 
 测试覆盖：两种容器解析、多 Sheet、加密/损坏/非 XMind、IR 唯一性与父子一致性、判断节点与 flow 重连、
-Mermaid 特殊字符、Markdown 结构与幂等、批处理隔离与覆盖策略、CLI 退出码、配置加载、结构校验负向用例，
-以及固定 golden 文件对比。测试用 `.xmind` 样本由 `tests/xmind_fixtures.py` 现场生成，仓库里不携带不可读的二进制黑盒。
+Mermaid 特殊字符、Markdown 结构与幂等、批处理隔离与覆盖策略、CLI 退出码、配置加载、结构校验负向用例、
+规则引擎的节点分类与条件标签判定、归档预算与条目校验，以及固定 golden 文件对比。测试用 `.xmind` 样本由
+`tests/xmind_fixtures.py` 现场生成，仓库里不携带不可读的二进制黑盒。
+
+其中 `test_real_world.py` 用“真实形态”夹具端到端跑一遍：`content.json` 与兼容用的 `content.xml` 存根共存、
+theme/style/extensions 噪声、富文本备注、标记与标签、summary / boundary、六层深度、拆图后节点不重不漏、
+二次运行字节一致。想把本机保存的真实 `.xmind` 也纳入验收，用环境变量临时指向目录即可（不写进仓库、不带本机路径）：
+
+```powershell
+$env:X2O_SAMPLE_DIR = "D:\path\to\xmind\samples"
+python -m pytest tests/test_local_samples.py    # 未设置时整组自动 skip
+```
 
 Mermaid CLI 可以作为额外语法校验手段，但它与 Obsidian 内置渲染器并非完全一致；最终以 Obsidian 打开为准。
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from xmind2obsidian.adapters.base import RawDocument, RawRelationship, RawSheet, RawTopic
-from xmind2obsidian.core.models import NodeType
+from xmind2obsidian.core.errors import ParseError
+from xmind2obsidian.core.models import NodeType, TopicNode
 from xmind2obsidian.core.normalizer import Normalizer
 
 
@@ -165,3 +168,35 @@ def test_invisible_only_titles_use_the_empty_placeholder() -> None:
     sheet = document.sheets[0]
     assert sheet.nodes[sheet.root_id].title == "（空）"
     assert any("文本为空" in warning for warning in sheet.warnings)
+
+
+def test_empty_raw_document_is_a_parse_error() -> None:
+    with pytest.raises(ParseError, match="没有任何 Sheet"):
+        Normalizer().normalize(
+            RawDocument(source_path="empty.xmind", source_format="xmind8", sheets=[])
+        )
+
+
+def test_topic_node_accepts_a_string_type() -> None:
+    node = TopicNode(id="n1", title="判断？", node_type="decision")
+
+    assert node.node_type is NodeType.DECISION
+
+
+def test_duplicate_labels_inside_one_node_are_collapsed() -> None:
+    root = RawTopic(title="根", labels=["重复", "重复", " 其它 "], markers=["m1", "m1"])
+    sheet = (
+        Normalizer()
+        .normalize(
+            RawDocument(
+                source_path="labels.xmind",
+                source_format="xmind8",
+                sheets=[RawSheet(title="S", root=root)],
+            )
+        )
+        .sheets[0]
+    )
+
+    node = sheet.nodes[sheet.root_id]
+    assert node.labels == ["重复", "其它"]
+    assert node.markers == ["m1"]

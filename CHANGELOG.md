@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- XMind Zen 的 topic 级 `summaries`（真实 2020+ 导出的实际写法）此前完全不计入告警，只有 `children.summary` 被统计；现在以 topic 级数组为准、`children.summary` 仅作兜底，既不会再静默丢弃，也不会重复计数。
+- 图构建的遍历补上已访问集合：IR 中出现重复子引用或环引用时不再死循环，也不会重复输出节点。
 - `overwrite=true` 重跑不再递增编号副本：同名冲突时，内容未变的已有编号文件被复用，用户已有的其他编号文件仍不会被覆盖。
 - `.mmd` 输出一个文件只含一张图：Sheet 被按顶层分支拆分时，每个分支单独输出 `<name> - <分支>.mmd`。
 - XMind 8 加密检测改为识别 `manifest.xml` 中的 `encryption-data` 元素，不再因附件路径含 “encryption” 而误判为加密。
@@ -20,7 +22,10 @@
 - 启用报告时预留 `conversion-report.json`，JSON IR 等同名产物自动顺延编号，不再相互覆盖；连续重跑保持同一编号产物（内容一致的已有编号文件直接复用，不再新增副本）。
 - XMind 8 的 `topic/boundaries`、`topic/summaries` 统计（叶子主题同样计入），与 `topics type="summary"` 去重，避免重复计数；XMind Zen 的 topic 级 `boundaries` 也纳入统计。
 - 归档资源预算：压缩包最大 512 MiB、最多 10000 个条目、解压后总计最大 1 GiB、单条目最大 64 MiB；大于 1 MiB 的条目还受 1000 倍压缩比上限约束。
-- 回归用例覆盖同名输出、单文件回滚、图结构与关系校验、Mermaid/Obsidian 语法、配置边界、解析告警、DTD、归档预算、扫描、日志与退出码；另含 README 示例、真实 `xmindparser` 适配器和 Windows 文件名预算回归。当前完整套件为 202 passed / 1 skipped，分支覆盖率 91%。
+- 回归用例覆盖同名输出、单文件回滚、图结构与关系校验、Mermaid/Obsidian 语法、配置边界、解析告警、DTD、归档预算、扫描、日志与退出码；另含 README 示例、真实 `xmindparser` 适配器和 Windows 文件名预算回归。完整套件为 301 passed / 6 skipped，分支覆盖率 98%（门槛 95%）。
+- “真实形态”夹具 `write_realistic_zen_xmind`：`content.json` 与兼容用 `content.xml` 存根共存、theme/style/extensions 噪声、富文本备注、标记与标签、summary/boundary、六层深度的 42 节点树；`test_real_world.py` 据此端到端验证容器优先级、告警、转义、拆图不重不漏、二次运行字节一致与双后端节点数一致。
+- 真实样本可选验收 `test_local_samples.py`：设置 `X2O_SAMPLE_DIR` 即对本机真实 `.xmind` 批量转换、拆图覆盖、幂等与后端一致性做验收，未设置时整组 skip，仓库不携带样本与本机路径。
+- 补齐规则引擎（节点分类、条件标签、`marker_type_map` 口径）、XMind 8 适配器分支、归档条目校验与预算、应用层失败路径（命名耗尽、无法解码的已有文件、递归过深、非预期异常、报告根目录外产物）、日志与 CLI 的边界用例。
 - 配置未知键告警：`[convert]` 等表中的未知键不再静默忽略，启动时经日志提示。
 - CI 增加 `optional-backend` 任务（安装 `.[dev,xmindparser]` 跑测试）与 `windows` 任务；lint 覆盖全仓（含 `scripts/`），打包元数据改为 PEP 639。
 

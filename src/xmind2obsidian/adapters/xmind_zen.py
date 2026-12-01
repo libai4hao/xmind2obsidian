@@ -90,31 +90,38 @@ class XMindZenAdapter(XMindParserAdapter):
     # ----------------------------------------------------------------- topics
     def _parse_topic(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
         """Build a topic tree without Python recursion (deep maps stay flat)."""
-        topic = self._topic_fields(data, ignored)
-        stack: list[tuple[dict[str, Any], RawTopic]] = [(data, topic)]
+        topic, summary_marks = self._topic_fields(data, ignored)
+        stack: list[tuple[dict[str, Any], RawTopic, int]] = [(data, topic, summary_marks)]
         while stack:
-            current_data, parent = stack.pop()
+            current_data, parent, current_summaries = stack.pop()
             children = current_data.get("children")
             if not isinstance(children, dict):
                 continue
-            pending: list[tuple[dict[str, Any], RawTopic]] = []
+            pending: list[tuple[dict[str, Any], RawTopic, int]] = []
             attached = children.get("attached")
             if isinstance(attached, list):
                 for child in attached:
                     if isinstance(child, dict):
-                        child_topic = self._topic_fields(child, ignored)
+                        child_topic, child_summaries = self._topic_fields(child, ignored)
                         parent.children.append(child_topic)
-                        pending.append((child, child_topic))
+                        pending.append((child, child_topic, child_summaries))
                     else:
                         ignored["异常结构"] = ignored.get("异常结构", 0) + 1
-            for key, label in (("detached", "detached"), ("summary", "summary")):
-                value = children.get(key)
-                if isinstance(value, list):
-                    ignored[label] = ignored.get(label, 0) + len(value)
+            detached = children.get("detached")
+            if isinstance(detached, list):
+                ignored["detached"] = ignored.get("detached", 0) + len(detached)
+            summary_group = children.get("summary")
+            if isinstance(summary_group, list) and not current_summaries:
+                # XMind writes the summary topic under ``children.summary`` and the
+                # summary range under the topic-level ``summaries`` array. The range
+                # array is authoritative (see the XMind 8 reader), so the topic group
+                # is only counted when the array is missing — otherwise one summary
+                # would be counted twice.
+                ignored["summary"] = ignored.get("summary", 0) + len(summary_group)
             stack.extend(reversed(pending))
         return topic
 
-    def _topic_fields(self, data: dict[str, Any], ignored: dict[str, int]) -> RawTopic:
+    def _topic_fields(self, data: dict[str, Any], ignored: dict[str, int]) -> tuple[RawTopic, int]:
         raw_labels = data.get("labels")
         labels: list[str] = []
         if raw_labels is not None:
@@ -142,7 +149,15 @@ class XMindZenAdapter(XMindParserAdapter):
         boundaries = data.get("boundaries")
         if isinstance(boundaries, list) and boundaries:
             ignored["boundary"] = ignored.get("boundary", 0) + len(boundaries)
-        return topic
+
+        # Same for summaries: real XMind 2020+ exports keep the range array on the
+        # topic itself, next to (not inside) ``children.summary``.
+        summaries = data.get("summaries")
+        summary_marks = 0
+        if isinstance(summaries, list) and summaries:
+            summary_marks = len(summaries)
+            ignored["summary"] = ignored.get("summary", 0) + summary_marks
+        return topic, summary_marks
 
     @staticmethod
     def _parse_notes(value: Any) -> str | None:

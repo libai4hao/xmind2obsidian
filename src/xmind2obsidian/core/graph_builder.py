@@ -95,11 +95,13 @@ class GraphBuilder:
 
         ordered: list[str] = []
         stack = [sheet.root_id]
+        seen: set[str] = set()
         while stack:
             node_id = stack.pop()
             node = sheet.nodes.get(node_id)
-            if node is None or node_id not in scope:
+            if node is None or node_id not in scope or node_id in seen:
                 continue
+            seen.add(node_id)
             if node_id not in merged:
                 ordered.append(node_id)
             stack.extend(child_id for child_id in reversed(node.children) if child_id in scope)

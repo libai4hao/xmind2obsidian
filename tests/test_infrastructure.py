@@ -148,3 +148,132 @@ def test_log_output_escapes_control_characters(tmp_path: Path) -> None:
     logged = log_file.read_text(encoding="utf-8")
     assert r"a\nFORGED\x1b[31m" in logged
     assert "\nFORGED" not in logged
+
+
+def test_discovery_accepts_a_single_file(tmp_path: Path) -> None:
+    file = tmp_path / "单文件.xmind"
+    file.write_text("x", encoding="utf-8")
+
+    assert discover_xmind_files(file) == [file]
+
+
+def test_stage_text_gives_up_after_too_many_collisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.infrastructure import file_writer
+
+    target = tmp_path / "note.md"
+
+    def always_taken(_target: Path) -> None:
+        raise FileExistsError
+
+    def same_name(path: Path, *, start: int = 2, limit: int = 999) -> Path:
+        return path
+
+    monkeypatch.setattr(file_writer, "_reserve", always_taken)
+    monkeypatch.setattr(file_writer, "unique_path", same_name)
+
+    with pytest.raises(OutputWriteError, match="找到可用的文件名"):
+        file_writer.stage_text(target, "content")
+
+
+def test_reserve_reports_a_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xmind2obsidian.infrastructure import file_writer
+
+    def denied(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(file_writer.os, "open", denied)
+
+    with pytest.raises(OutputWriteError, match="无法创建输出文件"):
+        file_writer.stage_text(tmp_path / "note.md", "content")
+
+
+def test_commit_survives_a_missing_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from xmind2obsidian.infrastructure import file_writer
+
+    target = tmp_path / "note.md"
+    target.write_text("旧内容", encoding="utf-8")
+    staged = file_writer.stage_text(target, "新内容", overwrite=True)
+    # The previous file vanishes between the move-aside and the restore.
+    monkeypatch.setattr(file_writer.os, "replace", _fail_second_replace(file_writer.os.replace))
+
+    with pytest.raises(OutputWriteError):
+        file_writer.commit_staged([staged])
+
+    assert not staged.temp.exists()
+
+
+def _fail_second_replace(original):
+    state = {"calls": 0}
+
+    def wrapper(source, destination):
+        state["calls"] += 1
+        if state["calls"] == 2:
+            Path(source).unlink(missing_ok=True)
+            raise OSError("注入的写入失败")
+        return original(source, destination)
+
+    return wrapper
+
+
+def test_terminal_safe_escapes_control_characters() -> None:
+    from xmind2obsidian.infrastructure.logger import terminal_safe
+
+    assert terminal_safe("a\nb\tc\rd") == r"a\nb\tc\rd"
+    assert terminal_safe("\x1b[31m") == r"\x1b[31m"
+    assert terminal_safe("正常") == "正常"
+
+
+def test_quiet_logging_without_a_file_uses_a_null_handler() -> None:
+    import logging
+
+    from xmind2obsidian.infrastructure import logger as logger_module
+
+    logger = logging.getLogger(logger_module.LOGGER_NAME)
+    saved = list(logger.handlers)
+    for handler in saved:
+        logger.removeHandler(handler)
+    try:
+        configured = logger_module.configure_logging(level="INFO", quiet=True)
+        assert len(configured.handlers) == 1
+        assert isinstance(configured.handlers[0], logging.NullHandler)
+        assert logger_module.get_logger("demo").name == "xmind2obsidian.demo"
+        assert logger_module.get_logger().name == "xmind2obsidian"
+    finally:
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+        for handler in saved:
+            logger.addHandler(handler)
+
+
+def test_log_level_accepts_an_integer_and_rejects_a_name() -> None:
+    import logging
+
+    from xmind2obsidian.infrastructure.logger import configure_logging
+
+    assert configure_logging(level=logging.WARNING, quiet=True).level == logging.WARNING
+    with pytest.raises(InvalidInputError, match="未知日志级别"):
+        configure_logging(level="LOUD", quiet=True)
+
+
+def test_file_handler_formats_exceptions(tmp_path: Path) -> None:
+    from xmind2obsidian.infrastructure.logger import configure_logging
+
+    log_file = tmp_path / "logs" / "conversion.log"
+    logger = configure_logging(log_file=log_file, level="DEBUG")
+    try:
+        try:
+            raise ValueError("坏掉了")
+        except ValueError:
+            logger.exception("失败")
+    finally:
+        for handler in list(logger.handlers):
+            handler.close()
+            logger.removeHandler(handler)
+
+    text = log_file.read_text(encoding="utf-8")
+    assert "失败" in text
+    assert "ValueError" in text

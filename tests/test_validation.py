@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -157,3 +158,82 @@ def test_condition_target_multiplicity_loss_is_detected() -> None:
     problems = validate_graph(sheet, graph, mode="flow")
 
     assert any("条件" in problem and "丢失" in problem for problem in problems)
+
+
+# ---------------------------------------------------------------------------
+# Negative cases for the self-check itself
+# ---------------------------------------------------------------------------
+def test_duplicate_mermaid_id_is_detected(legacy_file: Path) -> None:
+    sheet = load_document(legacy_file).sheets[0]
+    graph = build_sheet_graphs(sheet, ConvertOptions())[0]
+    graph.nodes.append(replace(graph.nodes[0], internal_id="shadow"))
+
+    problems = validate_graph(sheet, graph, mode="tree")
+
+    assert any("节点 ID 重复" in problem for problem in problems)
+
+
+def test_node_outside_the_branch_scope_is_detected(legacy_file: Path) -> None:
+    sheet = load_document(legacy_file).sheets[0]
+    graph = build_sheet_graphs(sheet, ConvertOptions())[0]
+    outsider = replace(graph.nodes[-1], id="N9999", internal_id="ghost")
+    graph.nodes.append(outsider)
+
+    problems = validate_graph(sheet, graph, mode="tree")
+
+    assert any("作用域外节点" in problem for problem in problems)
+
+
+def test_graph_pointing_at_a_missing_ir_node_is_detected(legacy_file: Path) -> None:
+    sheet = load_document(legacy_file).sheets[0]
+    graph = build_sheet_graphs(sheet, ConvertOptions())[0]
+    del sheet.nodes[graph.nodes[-1].internal_id]
+
+    problems = validate_graph(sheet, graph, mode="tree")
+
+    assert any("IR 中不存在节点" in problem for problem in problems)
+
+
+def test_relationship_landing_on_a_merged_condition_is_detected() -> None:
+    from xmind2obsidian.adapters.base import RawDocument, RawSheet, RawTopic
+    from xmind2obsidian.core.models import Relationship
+    from xmind2obsidian.core.normalizer import Normalizer
+
+    root = RawTopic(
+        title="流程",
+        children=[
+            RawTopic(
+                title="是否通过？",
+                children=[RawTopic(title="是", children=[RawTopic(title="进入")])],
+            ),
+            RawTopic(title="结束"),
+        ],
+    )
+    sheet = (
+        Normalizer()
+        .normalize(
+            RawDocument(
+                source_path="merged.xmind",
+                source_format="xmind8",
+                sheets=[RawSheet(title="S", root=root)],
+            )
+        )
+        .sheets[0]
+    )
+    graph = build_sheet_graphs(sheet, ConvertOptions(mode="flow"))[0]
+    merged_id = next(iter(graph.merged_ids))
+    # A relationship is normally dropped from merging, so inject it afterwards.
+    sheet.relationships = [
+        Relationship(
+            id="rel-0001",
+            source_id=merged_id,
+            target_id=sheet.root_id,
+            title="越界",
+            source_xmind_id="x",
+            target_xmind_id="y",
+        )
+    ]
+
+    problems = validate_graph(sheet, graph, mode="flow")
+
+    assert any("关联关系端点被合并" in problem for problem in problems)

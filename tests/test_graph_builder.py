@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from xmind2obsidian.adapters.base import RawDocument, RawSheet, RawTopic
 from xmind2obsidian.core.graph_builder import GraphBuilder, build_sheet_graphs
 from xmind2obsidian.core.models import NodeType
@@ -197,3 +199,178 @@ def test_flow_mode_preserves_relationships_incident_to_conditions() -> None:
         edge.style == "dashed" and edge.source == condition.id and edge.label == "跳转"
         for edge in graph.edges
     )
+
+
+# ---------------------------------------------------------------------------
+# Edge branches: broken references, nested conditions, per-branch limits
+# ---------------------------------------------------------------------------
+def _document_from(root: RawTopic, relationships=None):
+    return Normalizer().normalize(
+        RawDocument(
+            source_path="edge.xmind",
+            source_format="xmind8",
+            sheets=[RawSheet(title="S", root=root, relationships=relationships or [])],
+        )
+    )
+
+
+def test_unknown_branch_root_is_rejected(legacy_file: Path) -> None:
+    sheet = load_document(legacy_file).sheets[0]
+
+    with pytest.raises(KeyError, match="分支根节点不存在"):
+        GraphBuilder().build(sheet, branch_root="does-not-exist")
+
+
+def test_flow_mode_keeps_a_non_condition_child_visible() -> None:
+    root = RawTopic(
+        title="流程",
+        children=[
+            RawTopic(
+                title="是否通过？",
+                children=[
+                    RawTopic(title="是", children=[RawTopic(title="继续")]),
+                    RawTopic(title="补充材料"),
+                ],
+            )
+        ],
+    )
+    sheet = _document_from(root).sheets[0]
+
+    graph = build_sheet_graphs(sheet, ConvertOptions(mode="flow"))[0]
+
+    titles = {node.label for node in graph.nodes}
+    assert "补充材料" in titles
+    assert {sheet.nodes[internal_id].title for internal_id in graph.merged_ids} == {"是"}
+
+
+def test_nested_condition_labels_expand_to_the_real_target() -> None:
+    root = RawTopic(
+        title="流程",
+        children=[
+            RawTopic(
+                title="是否通过？",
+                children=[
+                    RawTopic(
+                        title="是",
+                        children=[
+                            RawTopic(
+                                title="需要复核？",
+                                children=[
+                                    RawTopic(title="是", children=[RawTopic(title="进入发布")]),
+                                ],
+                            )
+                        ],
+                    ),
+                    RawTopic(title="否", children=[RawTopic(title="返回修改")]),
+                ],
+            )
+        ],
+    )
+    sheet = _document_from(root).sheets[0]
+
+    graph = build_sheet_graphs(sheet, ConvertOptions(mode="flow"))[0]
+
+    labels = {node.label for node in graph.nodes}
+    assert {"需要复核？", "进入发布", "返回修改"} <= labels
+    merged_titles = {sheet.nodes[internal_id].title for internal_id in graph.merged_ids}
+    assert merged_titles == {"是", "否"}
+    # Both branches of the outer decision collapse into edge labels, including
+    # the chain that runs through a nested decision.
+    assert [edge.label for edge in graph.edges].count("是") == 2
+
+
+def test_duplicate_child_reference_does_not_loop_or_duplicate_nodes() -> None:
+    decision = RawTopic(
+        title="是否通过？", children=[RawTopic(title="是", children=[RawTopic(title="进入")])]
+    )
+    sheet = _document_from(RawTopic(title="流程", children=[decision])).sheets[0]
+    decision_id = sheet.nodes[sheet.root_id].children[0]
+    condition_id = sheet.nodes[decision_id].children[0]
+    sheet.nodes[decision_id].children.append(condition_id)
+
+    graph = GraphBuilder(mode="flow").build(sheet)
+
+    assert graph.node_count == 3
+    assert len(graph.nodes) == len({node.internal_id for node in graph.nodes})
+    assert {sheet.nodes[internal_id].title for internal_id in graph.merged_ids} == {"是"}
+
+
+def test_cycles_and_dangling_references_terminate_without_extra_nodes() -> None:
+    """A malformed IR must not spin forever inside the traversal."""
+    root = RawTopic(title="根", children=[RawTopic(title="甲"), RawTopic(title="乙")])
+    sheet = _document_from(root).sheets[0]
+    branch_id = sheet.nodes[sheet.root_id].children[0]
+    sheet.nodes[branch_id].children.append(sheet.root_id)  # cycle back to the root
+    sheet.nodes[branch_id].children.append("ghost")  # dangling id
+
+    scope = set(sheet.nodes)
+    bucket: set[str] = set()
+    GraphBuilder._collect_subtree(sheet, branch_id, bucket)
+    # The dangling id is remembered as visited (so it is never re-walked) but it
+    # never turns into a node.
+    assert bucket == set(sheet.nodes) | {"ghost"}
+
+    graph = GraphBuilder().build(sheet)
+
+    assert {node.internal_id for node in graph.nodes} == scope
+
+
+def test_branch_over_the_limit_still_warns() -> None:
+    root = RawTopic(
+        title="大图",
+        children=[
+            RawTopic(title=f"小分支{i}", children=[RawTopic(title=f"叶{i}")]) for i in range(2)
+        ]
+        + [
+            RawTopic(
+                title="超大分支",
+                children=[RawTopic(title=f"节点{i}") for i in range(10)],
+            )
+        ],
+    )
+    options = ConvertOptions(max_nodes_per_graph=8)
+    sheet = _document_from(root).sheets[0]
+
+    graphs = build_sheet_graphs(sheet, options)
+
+    big = next(graph for graph in graphs if graph.block_title == "超大分支")
+    assert any("超过阈值" in warning for warning in big.warnings)
+    # the block keeps the root plus the whole oversized branch
+    assert big.node_count == 12
+
+
+def test_relationship_inside_one_branch_is_still_drawn() -> None:
+    from xmind2obsidian.core.models import Relationship
+
+    root = RawTopic(
+        title="大图",
+        children=[
+            RawTopic(
+                title="分支甲",
+                children=[
+                    RawTopic(title=f"甲-{i}", children=[RawTopic(title=f"甲-{i}-叶")])
+                    for i in range(4)
+                ],
+            ),
+            RawTopic(title="分支乙", children=[RawTopic(title="乙-叶")]),
+        ],
+    )
+    sheet = _document_from(root).sheets[0]
+    # A relationship between two nodes of the same branch survives the split.
+    branch_children = sheet.nodes[sheet.nodes[sheet.root_id].children[0]].children
+    sheet.relationships = [
+        Relationship(
+            id="rel-0001",
+            source_id=branch_children[0],
+            target_id=branch_children[1],
+            title="同分支",
+            source_xmind_id="a",
+            target_xmind_id="b",
+        )
+    ]
+
+    graphs = build_sheet_graphs(sheet, ConvertOptions(max_nodes_per_graph=3))
+
+    dashed = [edge for graph in graphs for edge in graph.edges if edge.style == "dashed"]
+    assert len(dashed) == 1
+    assert not any("跨图表分块" in warning for graph in graphs for warning in graph.warnings)
