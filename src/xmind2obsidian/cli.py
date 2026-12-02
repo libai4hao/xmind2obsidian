@@ -242,7 +242,7 @@ def _count_decisions(topic, engine: RuleEngine) -> int:
     while stack:
         current = stack.pop()
         if (
-            engine.classify(current.title, is_root=True, markers=current.markers).value
+            engine.classify(current.title, is_root=current is topic, markers=current.markers).value
             == "decision"
         ):
             total += 1

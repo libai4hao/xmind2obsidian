@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from xmind2obsidian import __version__
-from xmind2obsidian.cli import main
+from xmind2obsidian.cli import _count_decisions, main
+from xmind2obsidian.core.rule_engine import RuleEngine
 
 
 def test_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -79,6 +81,34 @@ def test_info_command_text_and_json(legacy_file: Path, capsys: pytest.CaptureFix
     assert payload["format"] == "xmind8"
     assert payload["sheets"][0]["nodes"] == 7
     assert payload["sheets"][0]["decisions"] == 1
+
+
+def test_count_decisions_marks_only_root_as_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_count_decisions must pass is_root=True only for the sheet root.
+
+    is_root controls whether a non-decision node falls back to TOPIC (root) or
+    STEP (children). Today decision classification ignores it, so the count is
+    unaffected -- but passing True for every node is semantically wrong and
+    becomes a real bug the moment classify's fallback logic is reused here.
+    """
+    child = SimpleNamespace(title="子节点？", markers=(), children=[])
+    root = SimpleNamespace(title="根", markers=(), children=[child])
+
+    seen: list[tuple[str, bool]] = []
+    real_classify = RuleEngine.classify
+
+    def spy(self: RuleEngine, title: str | None, **kwargs: object) -> object:
+        seen.append((title or "", bool(kwargs.get("is_root", False))))
+        return real_classify(self, title, **kwargs)
+
+    monkeypatch.setattr(RuleEngine, "classify", spy)
+
+    _count_decisions(root, RuleEngine())
+
+    # Stack is LIFO: root is visited first, then the child. Only root may be True.
+    assert seen == [("根", True), ("子节点？", False)]
 
 
 def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
