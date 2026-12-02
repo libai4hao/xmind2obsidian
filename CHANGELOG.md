@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+### 2026-12-02 代码与文档一致性校验
+
+逐条把 README / CHANGELOG / `docs/` 的可验证声明对回代码，表格类用脚本求差（argparse 开关 ↔ 参数表、TOML 键 ↔ `_ALLOWED_KEYS`），其余写探针实测。没有发现会导致数据损坏的偏差。
+
+#### Fixed
+
+- **参数表漏两个开关**：`--max-edges` / `--max-chars` 早已实现并生效（`--max-edges 2` 会把叶子块降级为列表），README 参数表只列了 `--max-nodes`；补两行并注明对齐 Mermaid 的 `maxEdges` / `maxTextSize`。
+- **深嵌套数字与成因写错**：错误文案原写“解析器递归上限（约 1000 层）”。用正确结构（`children.attached`）二分实测：`content.json` 999 层可解析、1000 层失败，成因是 CPython 3.12+ 固定的 C 递归上限（1500 帧），调高 `sys.setrecursionlimit` 也不放宽；XMind 8 的 XML 3000 层正常。文案、README、`docs/xmind-formats.md` 三处同步改写。
+- **备注转义口径过宽**：README 称备注会转义“强调等块级语法”，实测只处理 `*`，`_斜体_` 与 `~~删除~~` 原样渲染；文档改为如实描述（代码行为未变）。
+- **拆分块带祖先路径未写明**：每个块都含“中心主题 → 分支根”的祖先链，三道预算按“祖先 + 分支”计，因此深度超过节点上限的导图拆不出合规块、会整块降级；补进 README，并给 `--max-nodes` 标注“含祖先路径”。
+
+#### Changed
+
+- README 措辞收紧：覆盖行为补“未开启 `--overwrite` 时”前提；退出码 `1` 补“或日志 / 报告写入失败”；`--timestamp` 标注写的是 UTC；`callout` 说明由 `topics type` 非 `attached` 分组计数，而非专门的 callout 逻辑；测试样本表述改为“不依赖不可读的二进制夹具，`examples/` 下的示例由脚本生成”。
+- CHANGELOG `[1.0.0]` 的覆盖率条目加脚注：门槛后续提升到 95%，`xmindparser` 适配器也已计入覆盖，见 `[Unreleased]`。
+
+#### Added
+
+- `tests/test_doc_code_consistency.py`：5 条结构性用例——参数表覆盖全部 `--flag`、README 配置示例与 `_ALLOWED_KEYS` 全等、600 层 `content.json` 可解析、1600 层得到“层级过深”而非 traceback、三个预算默认值与文档一致。
+
 ### 2026-12-02 第四轮评审复核
 
 外部评审提了 4 条，逐条在本机复现后落地：3 条属实（1 条 P1 数据覆盖、2 条边界），第 4 条方向成立但归因不完整，改动比评审建议更大一点。
@@ -136,6 +156,7 @@
 - 可选 `xmindparser` 后端（`--backend xmindparser` 或 `auto` 兜底）。
 - 114 个测试（1.0.0 发布时的数量；后续修复与新增用例见 `[Unreleased]`）：解析、IR、图结构、Mermaid 转义、Markdown 幂等、批处理隔离、CLI、配置、golden 回归。
 - CI（Python 3.11 / 3.12 / 3.13）：ruff + pytest + 覆盖率门槛 90%（可选 `xmindparser` 后端不计入）。
+  > 后续变化：门槛已提升到 95%，`xmindparser` 适配器也纳入了覆盖统计（见 `[Unreleased]` 的“第三方补丁复核”与“覆盖率门槛提到 95%”两条）。
 
 ### Fixed
 

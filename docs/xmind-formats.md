@@ -126,7 +126,7 @@ Boundary 与 Summary 的范围标记挂在 topic 上，而不是 children 里：
 - 关联关系端点不存在（ID 找不到）时丢弃该关系并记录警告，不会编造节点。
 - 超大 Sheet 按顶层分支拆图后，跨块的 Relationship 无法在单个 Mermaid 图中绘制，会在 Markdown 警告区、日志与报告中汇总说明；同一分块内的关系仍参与结构校验。
 - 备注、标签、标记、链接会去首尾空白、去重、丢弃空值。
-- 解析、归一化和图构建使用显式栈，深层嵌套不受 Python 递归上限约束；`content.json` 本身仍由 `json` 模块解码。
+- 解析、归一化和图构建使用显式栈，深层嵌套不受 Python 递归上限约束；`content.json` 本身仍由 `json` 模块递归解码，实测 999 层可解析、1000 层起抛 `RecursionError`（CPython 3.12+ 的 C 递归上限 1500 帧，调高 `sys.setrecursionlimit` 不解），转换层会转成“层级过深”的明确报错；XMind 8 的 XML 不受该限制，3000 层实测正常。
 
 ## 5. 显式降级的内容
 

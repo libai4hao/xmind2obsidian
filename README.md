@@ -35,7 +35,7 @@ flowchart TD
 - **安全**：默认不覆盖已有文件（内容完全一致时直接跳过，其余冲突生成 `name (2).md` 并写入“已存在同名输出”警告，提示改用 `--overwrite`）；`--overwrite` 只替换本次运行的目标文件，**编号文件（`name (2).md`）绝不会被覆盖**；单个源文件的多产物先暂存再统一提交，中途失败会回滚该文件的已覆盖产物；批次按文件逐个提交，失败文件不影响其他文件；源文件全程只读。启用报告时会预先预留 `conversion-report.json`，避免覆盖 JSON IR。
 - **报告是派生文件**：`conversion-report.json` 每次运行都会整份重写（不受 `--overwrite` 影响，也不会生成编号副本），用于对照本次批次结果；要长期留存某次结果请另存或改名。
 - **结构校验**：每个图写出前都会与 IR 对比，节点丢失、父子边丢失、条件分支数量不足、关系标签/样式/重复数量变化会直接判定该文件失败；超大 Sheet 拆图时无法跨块绘制的关联关系会显式警告，不静默丢失。校验复用构建器的条件展开函数，保证的是“图与 IR 自洽”，不能替代对展开算法本身的独立验证。
-- **深层结构**：解析、归一化、图构建与拆图都用显式栈（XML/JSON 遍历同样不递归），1000 层以上的嵌套不再触发 `RecursionError`；只有非内置的 `xmindparser` 库或超深 JSON 解码仍受各自实现限制。
+- **深层结构**：解析、归一化、图构建与拆图都用显式栈（XML/JSON 遍历同样不递归）。实测 XMind 8（`content.xml`）3000 层正常；`content.json` 仍由标准库 `json` 递归解码，本机（CPython 3.13）999 层可解析、1000 层起报“层级过深”。这个上限来自 CPython 3.12+ 固定的 C 递归上限（1500 帧，约 1.5 帧/层），调高 `sys.setrecursionlimit` 也不放宽；3.11 上则受该解释器的 recursionlimit 决定。`xmindparser` 后端另受该库自身实现限制。
 - **可复用**：解析器与渲染器分离，既提供 CLI，也提供 Python API；额外支持 `.mmd` 与 JSON IR 输出。
 - **零运行时依赖**：只用标准库（`zipfile` / `ElementTree` / `expat` / `json` / `tomllib` / `argparse`）。`xmindparser` 作为可选交叉校验后端（实验性）。
 
@@ -88,7 +88,7 @@ xmind2obsidian convert -i ".\input" -o ".\vault\inbox" --format both
 xmind2obsidian info ".\input\项目规划.xmind" --json
 ```
 
-输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节；开启 `--split-sheets` 后按 `源文件名 - Sheet 标题.md` 命名。同名冲突（两张 Sheet 标题相同、清洗后同名、或批量内不同目录同名）会自动编号为 `name (2).md`；同一次运行内的冲突会写入结果警告与报告，磁盘已有的文件只顺延编号、不会被覆盖；目标文件内容与本次输出完全一致时直接跳过写入，重复运行不会产生副本。
+输出默认与源文件同名：`项目规划.xmind` → `项目规划.md`，多 Sheet 文件默认合成一个 Markdown，按 Sheet 分节；开启 `--split-sheets` 后按 `源文件名 - Sheet 标题.md` 命名。同名冲突（两张 Sheet 标题相同、清洗后同名、或批量内不同目录同名）会自动编号为 `name (2).md`；同一次运行内的冲突会写入结果警告与报告；未开启 `--overwrite` 时磁盘已有的文件只顺延编号、不会被覆盖（开启后只替换同名主文件，编号文件仍不动）；目标文件内容与本次输出完全一致时直接跳过写入，重复运行不会产生副本。
 
 `--format mmd` / `both` 额外输出的 `.mmd` 一个文件只放一张图：多 Sheet 文件按 `源文件名 - Sheet 标题.mmd` 命名，超大 Sheet 被按顶层分支拆图时每个分支单独输出 `源文件名 - 分支标题.mmd`（多 Sheet 与拆分同时生效时两段后缀都在）。
 
@@ -106,9 +106,11 @@ xmind2obsidian info ".\input\项目规划.xmind" --json
 | `--preserve-subdirs` | 保留源目录结构 | `true` |
 | `--overwrite` | 覆盖同名主文件；编号文件不覆盖，内容一致时复用 | `false` |
 | `--id-map` | 附加 XMind → Mermaid 节点 ID 映射表 | `true` |
-| `--timestamp` | front matter 写入转换时间（关闭以保证可复现） | `false` |
+| `--timestamp` | front matter 写入转换时间（UTC，关闭以保证可复现） | `false` |
 | `--split-large-sheets` | 超大 Sheet 按顶层分支拆图 | `true` |
-| `--max-nodes` | 单图节点上限 | `300` |
+| `--max-nodes` | 单图节点上限（含从中心主题到分支根的祖先路径） | `300` |
+| `--max-edges` | 单图边上限（对齐 Mermaid `maxEdges`） | `500` |
+| `--max-chars` | 单图字符上限（对齐 Mermaid `maxTextSize`） | `50000` |
 | `--backend` | `auto` / `builtin` / `xmindparser` | `auto` |
 | `--report` | 生成 `conversion-report.json` | `true` |
 | `--config` | TOML 配置文件 | 无 |
@@ -116,7 +118,7 @@ xmind2obsidian info ".\input\项目规划.xmind" --json
 | `--log-level` | `DEBUG` / `INFO` / `WARNING` / `ERROR` | `INFO` |
 | `--quiet` | 不在控制台输出日志 | `false` |
 
-退出码：`0` 全部成功，`1` 存在失败文件（失败详情见控制台、日志和报告），`2` 参数错误或输入目录里没有任何 `.xmind`。
+退出码：`0` 全部成功，`1` 存在失败文件（失败详情见控制台、日志和报告）或日志 / 报告写入失败，`2` 参数错误或输入目录里没有任何 `.xmind`。
 
 ## 输出示例
 
@@ -315,16 +317,16 @@ CLI 显式传入的参数优先于配置文件；配置文件优先于内置默�
 
 明确不处理或降级的内容：
 
-- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 与 topic 级 `summaries`（`children.summary` 仅在该数组缺失时兜底，避免重复计数）会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 按分组计入警告，Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
+- 图片、附件、Boundary、Summary、自由主题（detached）：不进入流程图。使用内置解析器时，XMind 8 的 `topic/boundaries/boundary`、`topic/summaries/summary`（叶子主题同样适用），以及 Zen 的 topic 级 `boundaries` 与 topic 级 `summaries`（`children.summary` 仅在该数组缺失时兜底，避免重复计数）会按类型汇总警告；`--backend xmindparser` 仅在该库输出保留对应字段时统计，不保证与内置解析器同口径。`callout` 两个适配器口径不同：XMind 8 由 `topics type` 的非 `attached` 分组统一计数（因此按 `callout` 组名进警告），Zen 既不统计也不告警。图片与附件当前不检测，也不会声称“已处理”。
 - 富文本备注：转换为纯文本（保留换行，HTML 标签丢弃）。
-- 一个 Sheet 超过任意一道 Mermaid 上限（`max_nodes_per_graph` / `max_edges_per_graph` / `max_chars_per_graph`）时按**分支递归**拆成多个 Mermaid 块：顶层分支仍然过大就按它自己的分支继续拆；实在没有同级分支可拆（例如一条上千节点的长链）时，该块降级为**嵌套 Markdown 列表**并在警告区、日志和报告中说明，而不是输出一个 Obsidian 根本不会渲染的代码块。
+- 一个 Sheet 超过任意一道 Mermaid 上限（`max_nodes_per_graph` / `max_edges_per_graph` / `max_chars_per_graph`）时按**分支递归**拆成多个 Mermaid 块：顶层分支仍然过大就按它自己的分支继续拆；实在没有同级分支可拆（例如一条上千节点的长链）时，该块降级为**嵌套 Markdown 列表**并在警告区、日志和报告中说明，而不是输出一个 Obsidian 根本不会渲染的代码块。注意每个块都带着「中心主题 → 分支根」的祖先路径（深拆时不丢中间节点），所以三道预算是**按祖先 + 分支**算的：导图本身深度就超过节点上限时，怎么拆都放不下一张合规图，会整块降级。
 
 详细的容器结构与字段映射见 [docs/xmind-formats.md](docs/xmind-formats.md)。
 
 ## 稳定性与安全性
 
 - **Mermaid 转义**：`"` → `#quot;`、`<`/`>` → `#lt;`/`#gt;`、`#` → `#35;`、`&` → `#amp;`、反引号 → `#96;`（否则会触发 Mermaid 的 markdown 字符串并解析失败）、换行 → `<br/>`、边标签中的 `|` → `#124;`；连续 2 个以上空格或制表符折叠为一个空格；边标签统一写成 `|"..."|`，括号、花括号等字符不再破坏语法。
-- **Obsidian 语法隔离**：Mermaid 代码块之外，标题、ID 映射表单元格、标签 / 标记 / 链接中的 `[[ ]]`、`#`、`%%`、反引号都会转义，已有反斜杠会先双写以避免绕过（URL 保留 `#` 片段）；文件名使用动态反引号分隔符的代码 span。备注还会转义代码围栏、setext 标题、表格与强调等块级语法，不会在 Vault 里生成双向链接、标签或注释。
+- **Obsidian 语法隔离**：Mermaid 代码块之外，标题、ID 映射表单元格、标签 / 标记 / 链接中的 `[[ ]]`、`#`、`%%`、反引号都会转义，已有反斜杠会先双写以避免绕过（URL 保留 `#` 片段）；文件名使用动态反引号分隔符的代码 span。备注还会转义代码围栏、setext 标题、表格与 `*` 强调；`_斜体_`、`~~删除~~` 目前不处理，会按 Obsidian 原生语法渲染。双向链接、标签与注释不会因为导入内容而生成。
 - **结构校验**：每个图写出前按边的端点、样式、标签和数量检查节点、父子边、条件分支与当前图内的关联关系，边端点也必须有效；不通过则该文件失败，不生成残缺笔记。拆图后跨块的关联关系无法绘制时，会在 Markdown 警告区、日志和报告中说明。
 - **写入策略**：单个源文件的多产物先写入同目录临时文件，再逐个 `os.replace`；覆盖前把原文件移到 `.bak`，该文件任一产物提交失败就整体回滚。`overwrite=false` 时用 `O_EXCL` 预占文件名，两个进程不会抢到同一个名字；目标文件内容与本次输出完全一致时跳过写入，重复运行不产生副本。暂存失败会清理已预占的空目标；进程崩溃仍可能遗留 `.*.tmp` / `.*.bak`，不会自动递归清理用户目录。
 - **批次隔离**：解析失败、加密、损坏、写入失败都只影响当前文件，报告里逐条记录；批次不承诺跨文件事务。
@@ -347,7 +349,8 @@ python -m coverage report     # 全包（含 xmindparser 适配器）门槛 95%
 测试覆盖：两种容器解析、多 Sheet、加密/损坏/非 XMind、IR 唯一性与父子一致性、判断节点与 flow 重连、
 Mermaid 特殊字符、Markdown 结构与幂等、批处理隔离与覆盖策略、CLI 退出码、配置加载、结构校验负向用例、
 规则引擎的节点分类与条件标签判定、归档预算与条目校验，以及固定 golden 文件对比。测试用 `.xmind` 样本由
-`tests/xmind_fixtures.py` 现场生成，仓库里不携带不可读的二进制黑盒。
+`tests/xmind_fixtures.py` 现场生成，不依赖不可读的二进制夹具；`examples/input/` 下两个示例 `.xmind` 由
+`scripts/make_samples.py` 生成，可解压核对内容。
 
 其中 `test_real_world.py` 用“真实形态”夹具端到端跑一遍：`content.json` 与兼容用的 `content.xml` 存根共存、
 theme/style/extensions 噪声、富文本备注、标记与标签、summary / boundary、六层深度、拆图后节点不重不漏、
