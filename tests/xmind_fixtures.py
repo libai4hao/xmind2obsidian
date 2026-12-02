@@ -208,6 +208,22 @@ def write_zen_xmind(
     return path
 
 
+def pack_json_sample(folder: Path, target: Path) -> Path:
+    """Wrap a committed ``content.json`` folder back into an ``.xmind`` archive.
+
+    ``tests/samples/*`` keeps only the JSON so the file is reviewable in a diff;
+    packing happens at test time, which is why CI can run a real container
+    without the repository carrying opaque binaries.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    metadata = {"creator": {"name": "XMind", "version": "12.0.0"}, "activeSheetId": "sample-sheet"}
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("content.json", (folder / "content.json").read_bytes())
+        archive.writestr("metadata.json", json.dumps(metadata, ensure_ascii=False))
+        archive.writestr("manifest.json", json.dumps({"file-entries": {}}))
+    return target
+
+
 # --------------------------------------------------------------------------
 # "Real world" fixture: mirrors what actual XMind 2020+ exports look like
 # --------------------------------------------------------------------------

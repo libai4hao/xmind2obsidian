@@ -361,6 +361,12 @@ $env:X2O_SAMPLE_DIR = "D:\path\to\xmind\samples"
 python -m pytest tests/test_local_samples.py    # 未设置时整组自动 skip
 ```
 
+仓库里另有一组**脱敏后的真实导出**（`tests/samples/`，只存 `content.json`，标题全部替换为 `主题 N`），由
+`scripts/make_ci_samples.py` 从原始文件重新生成，测试时打包成 `.xmind`。它保留 `style` / `extensions` /
+`structureClass` 噪声、空 `notes: {}`、`markers`、`summary`、`boundary`，因此 CI 每轮都会跑一遍“客户端产物”：
+判断节点渲染成菱形、汇总与边界给出告警、拆图后节点不重不漏。这样既不用把二进制和别人的笔记塞进版本库，也不至于
+CI 只认合成夹具。
+
 Mermaid CLI 可以作为额外语法校验手段，但它与 Obsidian 内置渲染器并非完全一致；最终以 Obsidian 打开为准。
 
 ## 目录结构
@@ -371,7 +377,7 @@ xmind2obsidian/
 ├── configs/default.toml
 ├── docs/xmind-formats.md
 ├── examples/                 # 示例输入与产物
-├── scripts/                  # install / run / test / make_samples
+├── scripts/                  # install / run / test / make_samples / make_ci_samples
 ├── src/xmind2obsidian/
 │   ├── cli.py                # argparse 入口
 │   ├── application.py        # 单文件 / 批量 / 输出编排
@@ -379,7 +385,7 @@ xmind2obsidian/
 │   ├── adapters/             # XMind 8 / Zen / xmindparser
 │   ├── exporters/            # Mermaid / Markdown / JSON IR
 │   └── infrastructure/       # 扫描、安全写入、日志、配置、报告
-└── tests/                    # 夹具、单元测试、golden 回归
+└── tests/                    # 夹具、单元测试、golden 回归、samples/（脱敏真实导出）
 ```
 
 ## 设计取舍

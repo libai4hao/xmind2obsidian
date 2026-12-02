@@ -16,11 +16,14 @@
 #### Added
 
 - `tests/test_real_world.py::test_diamond_topic_is_counted_when_the_sheet_is_split`：36 节点、含一个“是否读完？”判断节点的合成导图，按 10 节点/块拆分，同时锁定“菱形节点不被漏数”和“拆分后覆盖完整”两条不变量。
+- `tests/samples/`：两份**脱敏后的真实导出**（33 节点含判断节点、59 节点含 5 个标记 + 1 个 summary + 1 个 boundary），只存 `content.json`，测试时由 `conftest.py` 打包成 `.xmind`。结构保留 `style` / `extensions` / `structureClass` 噪声与空 `notes: {}`，文字全部换成 `主题 N`、`分支问题 N？`，因此可读、可 diff、不含任何原始内容。CI 每轮都会跑：菱形渲染、summary/boundary 告警、20 节点/块拆分后覆盖完整。
+- `scripts/make_ci_samples.py`：从本机真实导出重新生成上述样本（不含任何绝对路径），带节点预算与“受保护子树”（标记 / 汇总 / 边界 / 备注）优先保留。
+- `tests/test_client_samples.py`：5 条用例——标题占位符守卫（防真实文字误提交）、批量转换节点数与容器一致、菱形渲染、告警不静默、拆分覆盖。
 
 #### 验证
 
 - `X2O_SAMPLE_DIR=D:\TODO\xmind`：4 passed / 1 skipped（未装 `xmindparser`），此前是 3 passed / 1 failed。
-- 全量 350 passed / 7 skipped（本机，无样本目录），覆盖率 97%，ruff 干净。
+- 全量 355 passed / 7 skipped（本机，无样本目录），覆盖率 97%，ruff 干净。
 
 ### 2026-12-02 代码与文档一致性校验
 

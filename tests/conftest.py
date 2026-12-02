@@ -10,6 +10,7 @@ import pytest
 from xmind_fixtures import (
     PROJECT_RELATIONSHIPS,
     PROJECT_ROOT,
+    pack_json_sample,
     write_legacy_xmind,
     write_realistic_zen_xmind,
     write_zen_xmind,
@@ -97,3 +98,18 @@ def local_samples_dir() -> Path:
     if not any(directory.rglob("*.xmind")):
         pytest.skip(f"{directory} 下没有 .xmind 文件")
     return directory
+
+
+@pytest.fixture(scope="session")
+def packaged_samples_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The committed ``tests/samples/*/content.json`` packed into ``.xmind`` files.
+
+    Unlike :func:`local_samples_dir` this always runs, including in CI: the
+    folders hold a real export's structure with every title replaced by
+    ``主题 N`` (see ``scripts/make_ci_samples.py``).
+    """
+    source = Path(__file__).parent / "samples"
+    out = tmp_path_factory.mktemp("packed-samples")
+    for folder in sorted(path for path in source.iterdir() if (path / "content.json").is_file()):
+        pack_json_sample(folder, out / f"{folder.name}.xmind")
+    return out
