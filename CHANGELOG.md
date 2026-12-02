@@ -24,6 +24,7 @@
 
 - `X2O_SAMPLE_DIR=D:\TODO\xmind`：4 passed / 1 skipped（未装 `xmindparser`），此前是 3 passed / 1 failed。
 - 全量 355 passed / 7 skipped（本机，无样本目录），覆盖率 97%，ruff 干净。
+- Obsidian 1.15.1 实际打开 8 篇产物：frontmatter → 笔记属性表、Mermaid 流程图、节点 ID 映射表均正常；178 节点单图在默认宽度下缩成细线，拆成 7 块后可读（README 已补这条口径）。
 
 ### 2026-12-02 代码与文档一致性校验
 

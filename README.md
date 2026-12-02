@@ -368,6 +368,9 @@ python -m pytest tests/test_local_samples.py    # 未设置时整组自动 skip
 CI 只认合成夹具。
 
 Mermaid CLI 可以作为额外语法校验手段，但它与 Obsidian 内置渲染器并非完全一致；最终以 Obsidian 打开为准。
+本机用 Obsidian 1.15.1 实测：frontmatter 显示为「笔记属性」表、流程图与节点 ID 映射表都正常渲染，转义字符还原成原字符。
+**宽图要留意**：Obsidian 按容器宽度缩放流程图，178 节点的单图在默认视图里会缩成一条细线、只能靠右上角放大按钮勉强查看，
+同一张图用 `--max-nodes 50` 拆成 7 块后每块都可读——节点数多的导图建议直接拆分后再入库。
 
 ## 目录结构
 
