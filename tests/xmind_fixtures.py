@@ -7,6 +7,7 @@ binaries and every test states exactly which XMind structure it exercises.
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -468,6 +469,39 @@ def count_raw_topics(document) -> int:
             total += 1
             stack.extend(current.children)
     return total
+
+
+# --------------------------------------------------------------------------
+# Reading a rendered Markdown file back
+# --------------------------------------------------------------------------
+#
+# A node id is followed immediately by its opening shape character, and every
+# shape Mermaid supports starts with a different one: ``[`` rectangle, ``(``
+# rounded, ``{`` diamond, ``>`` asymmetric. Matching on ``[`` alone silently
+# undercounts any map that contains a decision node, which is exactly what a
+# real 33-topic export with one "……？" topic exposed.
+
+_MERMAID_BLOCK = re.compile(r"```mermaid\n(.*?)```", re.S)
+_MERMAID_NODE = re.compile(r"^ {4}(N\d+)(?=[\[\(\{>])", re.M)
+# The map table has four columns for one block (``| N0001 | xmind | type | text |``)
+# and five when the sheet was split (``| 块 | N0001 | xmind | type | text |``).
+_MERMAID_MAP_ROW = re.compile(r"^\| (?:[^|\n]*\| )?(N\d{4}) \| ([^|\n]+?) \|", re.M)
+
+
+def mermaid_blocks(text: str) -> list[str]:
+    """Every ```` ```mermaid ```` body in a rendered document, in order."""
+    return _MERMAID_BLOCK.findall(text)
+
+
+def mermaid_node_ids(block: str) -> list[str]:
+    """Node ids declared inside one Mermaid block, whatever their shape."""
+    return _MERMAID_NODE.findall(block)
+
+
+def mermaid_map_rows(text: str) -> list[tuple[str, str]]:
+    """``(mermaid id, xmind id)`` pairs from the id-map table, both layouts."""
+    rows = _MERMAID_MAP_ROW.findall(text)
+    return [(mermaid_id, xmind_id.strip()) for mermaid_id, xmind_id in rows]
 
 
 def _stub_content_xml(topic_count: int = 15) -> str:

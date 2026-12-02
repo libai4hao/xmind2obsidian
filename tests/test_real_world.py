@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import zipfile
 from pathlib import Path
 
@@ -24,16 +23,12 @@ from xmind2obsidian.core.validation import validate_graph
 from xmind_fixtures import (
     count_raw_topics,
     load_document,
+    mermaid_blocks,
+    mermaid_map_rows,
+    mermaid_node_ids,
     write_realistic_zen_xmind,
+    write_zen_xmind,
 )
-
-
-def _mermaid_blocks(text: str) -> list[str]:
-    return re.findall(r"```mermaid\n(.*?)```", text, re.S)
-
-
-def _node_ids(block: str) -> list[str]:
-    return re.findall(r"^ {4}(N\d+)\[", block, re.M)
 
 
 def test_real_shaped_export_keeps_every_topic(realistic_zen_file: Path) -> None:
@@ -159,9 +154,9 @@ def test_split_covers_every_node_exactly_once(realistic_zen_file: Path, tmp_path
     result = convert_file(realistic_zen_file, tmp_path / "out", options)
     text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
 
-    blocks = _mermaid_blocks(text)
+    blocks = mermaid_blocks(text)
     assert len(blocks) > 1
-    ids = [node_id for block in blocks for node_id in _node_ids(block)]
+    ids = [node_id for block in blocks for node_id in mermaid_node_ids(block)]
     # Every block gets its own id range, so nothing is numbered twice.
     assert len(ids) == len(set(ids))
 
@@ -214,6 +209,59 @@ def test_mmd_output_holds_one_diagram_per_file(realistic_zen_file: Path, tmp_pat
 
 def test_plain_metadata_object_is_not_read_as_2026(realistic_zen_file: Path) -> None:
     assert detect_format(realistic_zen_file).value == "xmind_zen"
+
+
+def test_diamond_topic_is_counted_when_the_sheet_is_split(tmp_path: Path) -> None:
+    """A real 2021 export pairs one "……？" topic with dozens of plain siblings.
+
+    A node id is followed by ``[`` for a rectangle and ``{`` for a diamond, so a
+    reader that only matches ``[`` silently drops every decision node — which is
+    how the first version of the sample test counted 32 ids on a 33-topic map.
+    Splitting adds the repeated ancestor chain on top of that.
+    """
+    root = {
+        "id": "root",
+        "title": "总览",
+        "children": [
+            {
+                "id": f"b{branch}",
+                "title": f"分支 {branch}",
+                "children": [
+                    {"id": f"b{branch}-{leaf}", "title": f"条目 {branch}.{leaf}"}
+                    for leaf in range(1, 6)
+                ],
+            }
+            for branch in range(1, 6)
+        ]
+        + [
+            {
+                "id": "ask",
+                "title": "是否读完？",
+                "children": [
+                    {"id": "yes", "title": "是", "children": [{"id": "next", "title": "下一章"}]},
+                    {"id": "no", "title": "否", "children": [{"id": "again", "title": "再读一遍"}]},
+                ],
+            }
+        ],
+    }
+    file = write_zen_xmind(tmp_path / "diamond.xmind", [{"title": "导图 1", "root": root}])
+    options = ConvertOptions(max_nodes_per_graph=10)
+    result = convert_file(file, tmp_path / "out", options)
+    text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
+
+    assert '{"是否读完？"}' in text, "夹具应渲染出菱形节点"
+    blocks = mermaid_blocks(text)
+    assert len(blocks) > 1, "36 个节点的图在 10 个/块的限制下应被拆开"
+
+    declared = [node_id for block in blocks for node_id in mermaid_node_ids(block)]
+    rows = mermaid_map_rows(text)
+    assert len(declared) == len(rows)
+    assert len(declared) == len(set(declared))
+
+    sheet = load_document(file, options).sheets[0]
+    expected = {node.source_id or node.id for node in sheet.nodes.values()}
+    assert len(expected) == 36
+    assert {xmind_id for _, xmind_id in rows} == expected
 
 
 def test_optional_backend_agrees_on_a_real_shaped_file(realistic_zen_file: Path) -> None:

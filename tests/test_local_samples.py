@@ -13,15 +13,21 @@ are opaque binaries that nobody can review in a diff).
 from __future__ import annotations
 
 import json
-import re
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
 from xmind2obsidian import ConvertOptions, convert_directory
 from xmind2obsidian.adapters import parse_xmind
-from xmind_fixtures import count_raw_topics
+from xmind_fixtures import (
+    count_raw_topics,
+    load_document,
+    mermaid_blocks,
+    mermaid_map_rows,
+    mermaid_node_ids,
+)
 
 
 def _samples(directory: Path) -> list[Path]:
@@ -50,11 +56,6 @@ def _container_topic_count(path: Path) -> int | None:
     return total
 
 
-def _node_ids(text: str) -> list[str]:
-    blocks = re.findall(r"```mermaid\n(.*?)```", text, re.S)
-    return [node_id for block in blocks for node_id in re.findall(r"^ {4}(N\d+)\[", block, re.M)]
-
-
 def test_every_sample_converts(local_samples_dir: Path, tmp_path: Path) -> None:
     batch = convert_directory(local_samples_dir, tmp_path / "out", ConvertOptions(recursive=True))
 
@@ -75,16 +76,37 @@ def test_parser_agrees_with_the_container(local_samples_dir: Path) -> None:
 
 
 def test_split_keeps_every_node(local_samples_dir: Path, tmp_path: Path) -> None:
-    options = ConvertOptions(recursive=True, max_nodes_per_graph=40)
+    limit = 40
+    options = ConvertOptions(recursive=True, max_nodes_per_graph=limit)
     batch = convert_directory(local_samples_dir, tmp_path / "out", options)
     assert batch.failed_count == 0
 
+    checked = 0
     for result in batch.results:
         text = (tmp_path / "out" / result.outputs[0]).read_text(encoding="utf-8")
-        files = _node_ids(text)
-        blocks = len(re.findall(r"```mermaid", text))
-        assert len(files) == len(set(files)), result.source
-        assert len(files) == result.nodes + blocks - 1, result.source
+        blocks = mermaid_blocks(text)
+        assert blocks, result.source
+
+        per_block = [mermaid_node_ids(block) for block in blocks]
+        for ids in per_block:
+            assert 0 < len(ids) <= limit, (result.source, len(ids))
+            assert len(ids) == len(set(ids)), result.source
+
+        declared = [node_id for ids in per_block for node_id in ids]
+        rows = mermaid_map_rows(text)
+        # The table lists each node once per block it appears in; the table is
+        # grouped by topic while the diagrams are grouped by block, so compare
+        # as multisets rather than as ordered lists.
+        assert Counter(mermaid_id for mermaid_id, _ in rows) == Counter(declared), result.source
+        # Coverage is measured on XMind ids: every block repeats the ancestor
+        # chain (178 topics over 7 blocks stay 178 distinct ids), so the set has
+        # to match the parsed map exactly — nothing lost, nothing invented.
+        expected: set[str] = set()
+        for sheet in load_document(Path(result.source), options).sheets:
+            expected |= {node.source_id or node.id for node in sheet.nodes.values()}
+        assert {xmind_id for _, xmind_id in rows} == expected, result.source
+        checked += 1
+    assert checked, "样本目录里没有可转换的文件"
 
 
 def test_second_run_changes_nothing(local_samples_dir: Path, tmp_path: Path) -> None:

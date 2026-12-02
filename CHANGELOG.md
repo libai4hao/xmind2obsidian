@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### 2026-12-02 真实样本验收：测试脚手架修正
+
+用 8 个 XMind Zen 2021 年导出的真实文件跑 `tests/test_local_samples.py`，转换结果全部正确，但测试自己读错了产物——修正的是脚手架，产品代码未动。
+
+#### Fixed
+
+- **只认方角节点，漏数菱形**：`_node_ids()` 用 `^ {4}(N\d+)\[` 取节点 ID，而判断节点渲染成 `N0032{"如何阅读一个类的源码呢？"}`，于是 33 个节点只数到 32 个，`test_split_keeps_every_node` 在真实样本上必红。改为按“ID + 形状起始符”匹配 `[` / `(` / `{` / `>` 四种，并下沉到 `xmind_fixtures.mermaid_*` 供两个测试文件共用（此前的合成夹具只造方角节点，所以一直没暴露）。
+- **拆图断言与设计冲突**：`len(ids) == len(set(ids))` 要求节点 ID 全局唯一，`len(ids) == nodes + blocks - 1` 假定每块只重复一个祖先——但每个块都带“中心主题 → 分支根”的整条祖先链，178 节点的图拆 7 块后根节点出现 7 次。改为按 XMind 原始 ID 判覆盖：映射表去重后必须与解析结果全等（不重不漏），Mermaid ID 的多重集必须与图里的节点声明一致。
+
+#### Added
+
+- `tests/test_real_world.py::test_diamond_topic_is_counted_when_the_sheet_is_split`：36 节点、含一个“是否读完？”判断节点的合成导图，按 10 节点/块拆分，同时锁定“菱形节点不被漏数”和“拆分后覆盖完整”两条不变量。
+
+#### 验证
+
+- `X2O_SAMPLE_DIR=D:\TODO\xmind`：4 passed / 1 skipped（未装 `xmindparser`），此前是 3 passed / 1 failed。
+- 全量 350 passed / 7 skipped（本机，无样本目录），覆盖率 97%，ruff 干净。
+
 ### 2026-12-02 代码与文档一致性校验
 
 逐条把 README / CHANGELOG / `docs/` 的可验证声明对回代码，表格类用脚本求差（argparse 开关 ↔ 参数表、TOML 键 ↔ `_ALLOWED_KEYS`），其余写探针实测。没有发现会导致数据损坏的偏差。
