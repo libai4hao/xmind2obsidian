@@ -13,7 +13,10 @@ import tomllib
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from xmind2obsidian import ConvertOptions, convert_file
+from xmind2obsidian.adapters import xmind_zen
 from xmind2obsidian.cli import build_parser
 from xmind2obsidian.infrastructure.config import _ALLOWED_KEYS
 
@@ -66,23 +69,35 @@ def _deep_json_chain(path: Path, depth: int) -> Path:
     return path
 
 
-def test_deep_json_chain_is_walked_without_our_own_recursion(tmp_path: Path) -> None:
-    """A 600-level ``content.json`` parses: our own walk adds no frames per level.
+def test_deep_json_chain_parses_without_extra_frames(tmp_path: Path) -> None:
+    """300 levels of ``children.attached`` parse, so our own walk adds no frames.
 
-    The ceiling itself is CPython's C recursion cap (~1000 levels for this shape
-    on 3.12+), not our traversal; see the friendly-failure case below.
+    Deliberately shallow: the real ceiling is the interpreter's JSON decoder
+    (Python version *and* thread stack size decide it), so binding a test to a
+    specific depth only produces environment-dependent failures.
     """
-    source = _deep_json_chain(tmp_path / "deep.xmind", 600)
+    source = _deep_json_chain(tmp_path / "deep.xmind", 300)
 
     result = convert_file(source, tmp_path / "out")
 
     assert result.status == "success", result.error
-    assert result.nodes == 600
+    assert result.nodes == 300
 
 
-def test_json_decoder_recursion_error_is_reported_not_raised(tmp_path: Path) -> None:
+def test_json_decoder_recursion_error_is_reported_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Too-deep JSON must fail with the documented message, never a traceback."""
-    source = _deep_json_chain(tmp_path / "deep.xmind", 1600)
+    source = _deep_json_chain(tmp_path / "deep.xmind", 8)
+
+    class _Boom:
+        JSONDecodeError = json.JSONDecodeError
+
+        @staticmethod
+        def loads(*_args, **_kwargs):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(xmind_zen, "json", _Boom)
 
     result = convert_file(source, tmp_path / "out")
 

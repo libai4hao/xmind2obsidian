@@ -219,12 +219,14 @@ def convert_file(
     except RecursionError:
         result.status = "failed"
         # Our own traversals are iterative; what still recurses is the standard
-        # library's JSON decoder. CPython 3.12+ caps C-level recursion at 1500
-        # frames regardless of ``sys.setrecursionlimit``, which works out to
-        # ~1000 levels of ``children.attached`` nesting. XMind 8 is unaffected.
+        # library's JSON decoder. Its ceiling is not a project constant: CPython
+        # version and thread stack size decide it (the same 600-level file can
+        # pass on one runner and fail on another), so the message must not name
+        # a depth. XMind 8's XML never recurses here.
         result.error = (
-            "层级过深：单个 Sheet 的嵌套超出可解析范围（content.json 受 Python JSON 解码"
-            "的 C 递归上限限制，约 1000 层；XMind 8 的 XML 不受此限），请先拆分该分支后重试"
+            "层级过深：单个 Sheet 的嵌套超出可解析范围（content.json 仍由 Python 的 JSON "
+            "解码器递归解析，阈值随解释器版本与线程栈大小浮动；XMind 8 的 XML 不受此限），"
+            "请先拆分该分支后重试"
         )
         result.outputs = []
         result.warnings = warnings
