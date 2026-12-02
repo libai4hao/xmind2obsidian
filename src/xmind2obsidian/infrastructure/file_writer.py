@@ -22,6 +22,9 @@ _RESERVED_NAMES = {
     "PRN",
     "AUX",
     "NUL",
+    "CLOCK$",
+    "CONIN$",
+    "CONOUT$",
     "COM1",
     "COM2",
     "COM3",
@@ -40,6 +43,14 @@ _RESERVED_NAMES = {
     "LPT7",
     "LPT8",
     "LPT9",
+    # Windows documents the superscript variants as reserved too, and they are
+    # distinct code points from ``COM1`` / ``LPT1`` (U+00B9 / U+00B2 / U+00B3).
+    "COM\u00b9",
+    "COM\u00b2",
+    "COM\u00b3",
+    "LPT\u00b9",
+    "LPT\u00b2",
+    "LPT\u00b3",
 }
 _MAX_STEM = 90
 _MAX_STEM_BYTES = 110
@@ -67,7 +78,11 @@ def sanitize_filename(name: str, *, fallback: str = "未命名", max_length: int
     cleaned = _truncate_component(cleaned, max_length)
     if not cleaned:
         cleaned = _truncate_component(fallback, max_length) or "未命名"
-    if cleaned.upper() in _RESERVED_NAMES:
+    # Windows resolves the device name *before* the first dot, so ``CON.txt`` and
+    # ``NUL.tar.gz`` are as unusable as ``CON``. Compare only that part and keep
+    # the extension the user actually wrote.
+    device_name = cleaned.split(".", 1)[0].strip().upper()
+    if device_name in _RESERVED_NAMES:
         cleaned = f"_{cleaned}"
     return cleaned
 

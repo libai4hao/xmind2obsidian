@@ -268,22 +268,38 @@ def expand_condition_targets(
     return targets
 
 
-def _subtree_size(sheet: Sheet, node_id: str) -> int:
-    """Number of nodes below ``node_id`` (the node itself excluded)."""
-    node = sheet.nodes.get(node_id)
-    if node is None:
-        return 0
-    seen = {node_id}
-    stack = [child_id for child_id in node.children if child_id in sheet.nodes]
-    count = 0
+def _subtree_sizes(sheet: Sheet) -> dict[str, int]:
+    """Number of nodes below each node (the node itself excluded), in one pass.
+
+    ``_plan_block`` needs this number at every split level. Recomputing it per
+    level made split planning quadratic on a single long chain (a 5000-node
+    chain spent ~2.4s of an ~18s run here); one post-order walk over the sheet
+    answers every later query in O(1).
+    """
+    sizes: dict[str, int] = {}
+    on_stack: set[str] = set()
+    # (node, expanded) frames: the explicit stack keeps a 5000-level map from
+    # hitting the interpreter recursion limit.
+    stack: list[tuple[str, bool]] = [(sheet.root_id, False)]
     while stack:
-        current = stack.pop()
-        if current in seen or current not in sheet.nodes:
+        node_id, expanded = stack.pop()
+        if expanded:
+            on_stack.discard(node_id)
+            total = 0
+            for child_id in sheet.nodes[node_id].children:
+                if child_id in sheet.nodes:
+                    total += 1 + sizes.get(child_id, 0)
+            sizes[node_id] = total
             continue
-        seen.add(current)
-        count += 1
-        stack.extend(sheet.nodes[current].children)
-    return count
+        node = sheet.nodes.get(node_id)
+        if node is None or node_id in sizes or node_id in on_stack:
+            continue
+        on_stack.add(node_id)
+        stack.append((node_id, True))
+        for child_id in reversed(node.children):
+            if child_id in sheet.nodes and child_id not in sizes:
+                stack.append((child_id, False))
+    return sizes
 
 
 def estimate_text_size(graph: Graph) -> int:
@@ -353,7 +369,17 @@ def build_sheet_graphs(
 
     blocks: list[Graph] = []
     cursor = [1]
-    _plan_block(sheet, builder, options, measure, sheet.root_id, "", blocks, cursor)
+    _plan_block(
+        sheet,
+        builder,
+        options,
+        measure,
+        sheet.root_id,
+        "",
+        blocks,
+        cursor,
+        _subtree_sizes(sheet),
+    )
 
     _warn_unrepresented_relationships(sheet, blocks)
     return blocks
@@ -368,6 +394,7 @@ def _plan_block(
     block_title: str,
     blocks: list[Graph],
     cursor: list[int],
+    subtree_sizes: dict[str, int],
 ) -> None:
     """Emit the blocks of ``block_root``'s subtree, splitting while they are too big.
 
@@ -381,7 +408,14 @@ def _plan_block(
         if node is None:
             continue
         children = [child_id for child_id in node.children if child_id in sheet.nodes]
-        over_nodes = 1 + _subtree_size(sheet, current_root) > options.max_nodes_per_graph
+        # ``build`` renders the branch *plus* its whole ancestor path, so what has
+        # to fit is prefix + branch, not the branch alone. Judging only the branch
+        # made every level of a long chain look affordable: each level rebuilt the
+        # previous ones, failed on the node badge and descended, which is what made
+        # a single chain quadratic. Along one chain prefix+1+subtree is constant,
+        # so this projection decides the whole walk in one step.
+        projected_nodes = node.depth + 1 + subtree_sizes.get(current_root, 0)
+        over_nodes = projected_nodes > options.max_nodes_per_graph
 
         # Cheap pre-check: the node budget can be judged without building
         # anything, which keeps a 10k-node map from being built at every level.

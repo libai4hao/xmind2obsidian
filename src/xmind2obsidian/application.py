@@ -64,7 +64,12 @@ class OutputAllocator:
         in_run_conflict = base_key in self._used or base_key in self._reserved
         for index in range(2, 1000):
             candidate = base.with_name(f"{base.stem} ({index}){base.suffix}")
-            if self._free(candidate, allow_existing=overwrite and base_key in self._reserved):
+            # ``--overwrite`` licenses replacing *this run's* own target, never a
+            # file the allocator stepped around: ``conversion-report (2).json``
+            # may be a user's earlier conversion, and treating it as ours
+            # silently destroyed it. Identical content is reused before we get
+            # here (``find_identical``), so a re-run still stays idempotent.
+            if self._free(candidate, allow_existing=False):
                 self._used[self._key(candidate)] = candidate
                 note = None
                 if in_run_conflict:
