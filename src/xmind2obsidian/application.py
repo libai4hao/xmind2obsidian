@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .adapters import parse_xmind
 from .core.errors import (
+    DEEP_NESTING_ERROR_MESSAGE,
     InputNotFoundError,
     InvalidInputError,
     OutputWriteError,
@@ -223,11 +224,7 @@ def convert_file(
         # version and thread stack size decide it (the same 600-level file can
         # pass on one runner and fail on another), so the message must not name
         # a depth. XMind 8's XML never recurses here.
-        result.error = (
-            "层级过深：单个 Sheet 的嵌套超出可解析范围（content.json 仍由 Python 的 JSON "
-            "解码器递归解析，阈值随解释器版本与线程栈大小浮动；XMind 8 的 XML 不受此限），"
-            "请先拆分该分支后重试"
-        )
+        result.error = DEEP_NESTING_ERROR_MESSAGE
         result.outputs = []
         result.warnings = warnings
         logger.error("转换失败 %s：%s", source.name, result.error)

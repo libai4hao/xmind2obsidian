@@ -343,6 +343,7 @@ python -m ruff check .
 python -m ruff format --check .
 python -m coverage run --branch -m pytest
 python -m coverage report     # 全包（含 xmindparser 适配器）门槛 95%
+python scripts/package.py     # 生成 dist/xmind2obsidian-source.zip（自动排除本机环境与临时产物）
 # CI：ubuntu 3.11/3.12/3.13 + windows 3.12 + 安装 .[xmindparser] 的 optional-backend 任务
 ```
 
@@ -380,7 +381,7 @@ xmind2obsidian/
 ├── configs/default.toml
 ├── docs/xmind-formats.md
 ├── examples/                 # 示例输入与产物
-├── scripts/                  # install / run / test / make_samples / make_ci_samples
+├── scripts/                  # install / run / test / package / make_samples / make_ci_samples
 ├── src/xmind2obsidian/
 │   ├── cli.py                # argparse 入口
 │   ├── application.py        # 单文件 / 批量 / 输出编排

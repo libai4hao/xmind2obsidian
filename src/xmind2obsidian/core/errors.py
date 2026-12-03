@@ -12,6 +12,13 @@ class XMind2ObsidianError(Exception):
     """Base class for every error raised by xmind2obsidian."""
 
 
+DEEP_NESTING_ERROR_MESSAGE = (
+    "层级过深：单个 Sheet 的嵌套超出可解析范围（content.json 仍由 Python 的 JSON "
+    "解码器递归解析，阈值随解释器版本与线程栈大小浮动；XMind 8 的 XML 不受此限），"
+    "请先拆分该分支后重试"
+)
+
+
 class InputNotFoundError(XMind2ObsidianError):
     """The input file or directory does not exist."""
 

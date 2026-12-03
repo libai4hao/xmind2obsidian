@@ -282,3 +282,38 @@ def test_python_dash_m_entry_point_runs(monkeypatch: pytest.MonkeyPatch) -> None
         runpy.run_module("xmind2obsidian", run_name="__main__")
 
     assert excinfo.value.code == 0
+
+
+def test_info_recursion_error_is_friendly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import xmind2obsidian.cli as cli
+
+    source = tmp_path / "deep.xmind"
+    source.write_bytes(b"placeholder")
+
+    def raise_recursion(*args: object, **kwargs: object) -> object:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli, "parse_xmind", raise_recursion)
+    code = main(["info", str(source)])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "层级过深" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_non_xmind_input_creates_no_output_tree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "note.txt"
+    source.write_text("not an XMind file", encoding="utf-8")
+    output = tmp_path / "vault"
+
+    code = main(["convert", "-i", str(source), "-o", str(output)])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "不是 .xmind" in captured.err
+    assert not output.exists()

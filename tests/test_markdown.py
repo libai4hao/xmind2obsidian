@@ -204,3 +204,50 @@ def test_split_graph_root_metadata_lists_every_mermaid_id(tmp_path: Path) -> Non
     for mermaid_id in root_ids:
         assert mermaid_id in notes
         assert mermaid_id in extra
+
+
+def test_yaml_string_escapes_quotes_backslashes_and_control_characters() -> None:
+    import json
+
+    from xmind2obsidian.exporters.markdown import _yaml_string
+
+    value = 'quote " slash \\ line\nnext\ttab\rcarriage'
+    encoded = _yaml_string(value)
+
+    assert json.loads(encoded) == value
+    assert "\\n" in encoded
+    assert "\\t" in encoded
+    assert "\\r" in encoded
+
+
+def test_yaml_string_escapes_c1_and_line_separators_yaml_would_fold() -> None:
+    import json
+
+    from xmind2obsidian.exporters.markdown import _yaml_string
+
+    # NEL (U+0085) and LS/PS are line breaks for YAML readers, and the rest of
+    # the C1 range is not printable there: none may survive as a literal char.
+    value = "del:\x7f c1:\x9f nel:\x85 ls:\u2028 ps:\u2029"
+    encoded = _yaml_string(value)
+
+    assert json.loads(encoded) == value
+    assert all(character not in encoded for character in "\x7f\x9f\x85\u2028\u2029")
+    assert "\\u0085" in encoded and "\\u2028" in encoded
+
+
+def test_inline_and_note_text_neutralise_emphasis_and_strikethrough() -> None:
+    from xmind2obsidian.exporters.markdown import _escape_inline, _escape_note
+
+    source = "*bold* _italic_ ~~strike~~ a_b_c"
+
+    inline = _escape_inline(source)
+    note = _escape_note(source)
+
+    assert r"\*bold\*" in inline
+    assert r"\_italic\_" in inline
+    assert r"\~\~strike\~\~" in inline
+    assert "a_b_c" in inline
+    assert r"\*bold\*" in note
+    assert r"\_italic\_" in note
+    assert r"\~\~strike\~\~" in note
+    assert "a_b_c" in note

@@ -14,7 +14,12 @@ from pathlib import Path
 from . import __version__
 from .adapters import parse_xmind
 from .application import OutputAllocator, convert_path
-from .core.errors import InputNotFoundError, InvalidInputError, XMind2ObsidianError
+from .core.errors import (
+    DEEP_NESTING_ERROR_MESSAGE,
+    InputNotFoundError,
+    InvalidInputError,
+    XMind2ObsidianError,
+)
 from .core.options import (
     VALID_BACKENDS,
     VALID_DIRECTIONS,
@@ -121,6 +126,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "info":
             return _run_info(args)
         return _run_convert(args)
+    except RecursionError:
+        # The JSON decoder used by some XMind Zen files is recursive. Keep the
+        # info command as friendly as convert_path, rather than exposing a traceback.
+        print(f"错误：{terminal_safe(DEEP_NESTING_ERROR_MESSAGE)}", file=sys.stderr)
+        return 1
     except (InputNotFoundError, InvalidInputError) as exc:
         # Path / config / option errors are user input errors: no traceback, code 2.
         print(f"错误：{terminal_safe(exc)}", file=sys.stderr)
@@ -156,6 +166,9 @@ def _run_convert(args: argparse.Namespace) -> int:
     # created (inside <output>/logs) even when the input path did not exist.
     if not args.input.exists():
         raise InputNotFoundError(f"输入路径不存在：{args.input}")
+    if args.input.is_file() and args.input.suffix.lower() != ".xmind":
+        # Match convert_path validation before configure_logging creates output/logs.
+        raise InvalidInputError(f"输入文件不是 .xmind：{args.input.name}")
 
     target_log_dir = args.log_dir or log_dir or (args.output / "logs")
     logger = configure_logging(

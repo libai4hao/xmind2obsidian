@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+### 2026-12-03 Code Review Fixes
+
+#### Fixed
+
+- **`info` 深层 JSON 异常**：捕获 `RecursionError` 并复用转换命令的可读错误文案，避免输出 Python traceback。
+- **Front Matter YAML 字符串转义**：使用 JSON 双引号字符串编码，正确保留引号、反斜杠、换行、回车和制表符；JSON 保持原样但 YAML 会折行或拒收的 C1 控制符、NEL、U+2028/U+2029 再显式转成 `\uXXXX`。
+- **Markdown 强调语法误解析**：为行内文本和备注转义星号、波浪线及成对强调下划线；保留 `c_symbol_heart` 等带内嵌下划线的技术标识。
+- **无效扩展名的副作用**：现有文件不是 `.xmind` 时，在创建日志目录之前返回输入错误；不存在路径的既有前置校验保持不变。
+- **打包脚本未过 lint 门禁**：`scripts/package.py` 按项目 `ruff` 配置重新格式化，并把末尾的 `False/True` 分支收成 `return not (...)`（SIM103），筛选行为不变。
+
+#### Added
+
+- `scripts/package.py`：新增干净源码 ZIP 打包脚本，排除 `.git`、`.venv`、`.tmp`、缓存、构建产物和运行日志，打包当前工作树内容。
+- 回归测试覆盖 `info` 递归错误、YAML 控制字符、Markdown 强调转义、无效输入副作用和源码包排除规则。
+- README 增加源码 ZIP 打包命令。
+
+#### Verification
+
+- 全量测试：**364 passed / 6 skipped**（Windows + Python 3.11；跳过项为未设 `X2O_SAMPLE_DIR` 的真实样本验收与 xmindparser 缺失分支）。
+- 覆盖率：**98%**（行 99% / 分支 94%，`coverage report` 合计口径，高于项目 95% 门槛）。
+- `ruff check` / `ruff format --check`：通过。
+- `compileall`：通过。
+
 ### 2026-12-02 真实样本验收：测试脚手架修正
 
 用 8 个 XMind Zen 2021 年导出的真实文件跑 `tests/test_local_samples.py`，转换结果全部正确，但测试自己读错了产物——修正的是脚手架，产品代码未动。

@@ -7,6 +7,7 @@ short conversion summary, optional notes and the XMind -> Mermaid id map.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -18,10 +19,22 @@ from ..core.options import ConvertOptions
 from .base import Exporter, RenderResult
 from .mermaid import MermaidRenderer
 
+#: Characters JSON leaves raw but YAML forbids or reads as a line break: the C1
+#: range (``\x7f``-``\x9f``, including NEL) plus the Unicode line/paragraph
+#: separators, which a double-quoted scalar would fold into a space.
+_YAML_UNSAFE = re.compile(r"[\x7f-\x9f\u2028\u2029]")
+
 
 def _yaml_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    """Encode a YAML double-quoted scalar, including control characters.
+
+    JSON string literals are a compatible subset of YAML double-quoted scalar
+    syntax and correctly escape quotes, backslashes, newlines and tabs. The
+    remaining characters that JSON leaves literal are escaped explicitly, so the
+    value round-trips through a YAML 1.1 or 1.2 reader unchanged.
+    """
+    encoded = json.dumps(value, ensure_ascii=False)
+    return _YAML_UNSAFE.sub(lambda match: f"\\u{ord(match.group()):04x}", encoded)
 
 
 #: ``&name;`` / ``&#NN;`` that would otherwise be rendered as a character.
@@ -35,6 +48,7 @@ _HASH_TOKEN = re.compile(r"(^|(?<=\s))#(?=\S)")
 #: setext heading and restyle the line above it.
 _BLOCK_RULE = re.compile(r"^(\s*)([-=*_])(?:\s*\2){2,}\s*$")
 _LEADING_PIPE = re.compile(r"^(\s*)\|")
+_UNDERSCORE_EMPHASIS = re.compile(r"(?<!\w)(_+)(?=\S)(.+?)(?<=\S)\1(?!\w)")
 #: How deep the degraded outline is indented; deeper levels keep their number.
 _MAX_LIST_INDENT = 8
 
@@ -54,6 +68,22 @@ def _escape_text(value: str) -> str:
         return "&amp;" + match.group(1)
 
     return _ENTITY_LIKE.sub(_amp, value).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _escape_underscore_emphasis(value: str) -> str:
+    """Escape paired emphasis delimiters without changing intraword names.
+
+    Identifiers such as ``c_symbol_heart`` are common XMind marker names and
+    must remain unchanged; CommonMark does not treat their underscores as
+    emphasis delimiters.
+    """
+
+    def escape_pair(match: re.Match[str]) -> str:
+        marker = match.group(1)
+        escaped = "".join("\\" + char for char in marker)
+        return f"{escaped}{match.group(2)}{escaped}"
+
+    return _UNDERSCORE_EMPHASIS.sub(escape_pair, value)
 
 
 def _escape_note(value: str) -> str:
@@ -78,8 +108,14 @@ def _escape_note(value: str) -> str:
             line = line.replace(rule.group(2), "\\" + rule.group(2), 1)
         line = _LEADING_PIPE.sub(r"\1\\|", line)
         line = line.replace("`", "\\`").replace("[", "\\[").replace("]", "\\]")
-        line = line.replace("%%", "\\%\\%").replace("$$", "\\$\\$").replace("*", "\\*")
+        line = (
+            line.replace("%%", "\\%\\%")
+            .replace("$$", "\\$\\$")
+            .replace("*", "\\*")
+            .replace("~", "\\~")
+        )
         line = _HASH_TOKEN.sub(r"\\#", line)
+        line = _escape_underscore_emphasis(line)
         lines.append(line)
     return "\n".join(lines)
 
@@ -93,6 +129,8 @@ def _escape_inline(value: str, *, tags: bool = True) -> str:
     """
     text = _escape_text(value).replace("\\", "\\\\")
     text = text.replace("[", "\\[").replace("]", "\\]").replace("`", "\\`")
+    text = text.replace("*", "\\*").replace("~", "\\~")
+    text = _escape_underscore_emphasis(text)
     text = text.replace("%%", "\\%\\%")
     if tags:
         text = text.replace("#", "\\#")
