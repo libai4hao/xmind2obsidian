@@ -6,7 +6,14 @@ from pathlib import Path
 
 from ..core.errors import CorruptedFileError, ParseError, UnsupportedFormatError
 from .archive import detect_format, inspect_archive
-from .base import RawDocument, RawRelationship, RawSheet, RawTopic, XMindParserAdapter
+from .base import (
+    RawDocument,
+    RawRelationship,
+    RawSheet,
+    RawTopic,
+    XMindParserAdapter,
+    validate_xmind_input,
+)
 from .xmind_legacy import XMindLegacyAdapter
 from .xmind_zen import XMindZenAdapter
 from .xmindparser_adapter import XMindParserLibAdapter
@@ -23,10 +30,12 @@ __all__ = [
     "detect_format",
     "inspect_archive",
     "parse_xmind",
+    "validate_xmind_input",
 ]
 
 
 def _parse_with_builtin(file_path: Path) -> RawDocument:
+    validate_xmind_input(file_path)
     info = inspect_archive(file_path)
     # Newer XMind ships a stub content.xml next to the real content.json, so
     # JSON wins whenever present; XML is only a fallback when JSON cannot parse.

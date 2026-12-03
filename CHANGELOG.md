@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+### 2026-12-03 代码与文档一致性修正
+
+#### Changed
+
+- **文件级警告进入日志**：降级块、文件名冲突等警告改为 `logger.warning` 输出，同时进控制台（`--quiet` 时只进文件）、`logs/conversion.log` 与 `conversion-report.json`；README 里“警告区、日志和报告”的说法从此成立。此前警告只写报告和笔记，日志里一行都没有。
+- **链接可点击**：导入的链接改为 `<https://…>` 自动链接，URL 中的 `_`、`~`、`#` 原样保留；含空白或尖括号的 URL 退回转义文本，避免生成坏标记。此前是转义纯文本，Obsidian 里点不开，源码模式复制还会带上 `\~`。
+- **重复转换的可复现范围**：`conversion-report.json` 含 `duration_ms`，改为明确说明“`.md` / `.mmd` 字节一致，报告每次不同”。
+
+#### Fixed
+
+- **整份文件全部降级时静默成功**：`--format mmd` 且所有块都降级时不再“退出码 0、零产物、零提示”，追加“没有生成任何产物”的警告并写入日志/控制台/报告。
+- **目录输入的错误文案**：`info <目录>` 现在报“输入不是文件”，不再报“不是 .xmind 文件”；`_parse_with_builtin` 补上与适配器一致的三项前置校验。
+- **不可达的合并告警**：删除 `graph_builder` 中“关联关系端点已被合并”的警告分支（`_collect_merged` 永不合并关系端点），校验层保留同名防御性检查并注明原因。
+
+#### Docs
+
+- 重写 README 的 Obsidian 转义段落：补上 `*`、`~`、成对 `_` 与 `<https://…>` 自动链接，删掉已作废的“`_斜体_`、`~~删除~~` 目前不处理”。
+- `--overwrite` 的“内容一致时复用”改为“内容一致也重写、字节不变”；`--split-sheets` 补“多 Sheet 时”前提；深层结构的上限从固定数字改为 600–1000 层区间；`docs/xmind-formats.md` 改用绝对链接（PyPI 不打包 `docs/`）。
+- 新增两条一致性断言：README 参数表的**默认值列**与代码逐项比对；转义段落与 `_escape_inline` / `_hyperlink` 行为绑定。
+
+#### Verification
+
+- 全量测试：**371 passed / 6 skipped**（Windows + Python 3.11）。
+- 覆盖率：**97%**（行 99% / 分支 94%）。
+- `ruff check` / `ruff format --check`：通过。
+
 ### 2026-12-03 Code Review Fixes
 
 #### Fixed

@@ -42,6 +42,13 @@ from .infrastructure.report import BatchResult, FileResult
 
 logger = get_logger("convert")
 
+#: Appended when a source yields no file at all, so a successful run cannot look
+#: like a silent no-op (e.g. ``--format mmd`` when every block degrades to a list).
+NO_OUTPUT_WARNING = (
+    "本次没有生成任何产物：图块全部降级为嵌套列表，而当前输出格式不写列表内容"
+    "（改用 --format md 或 both 可在笔记里保留）"
+)
+
 
 class OutputAllocator:
     """Assign unique output paths for one conversion run.
@@ -208,7 +215,14 @@ def convert_file(
         result.outputs = [
             _relative(path, Path(report_root) if report_root else output_root) for path in written
         ]
-        result.warnings = warnings
+        result.warnings = warnings = list(dict.fromkeys(warnings))
+        for warning in warnings:
+            # Warnings are part of the result the user is told to read "in the log
+            # and the report", so they must actually reach both.
+            logger.warning("%s：%s", source.name, warning)
+        if not written:
+            result.warnings.append(NO_OUTPUT_WARNING)
+            logger.warning("%s：%s", source.name, NO_OUTPUT_WARNING)
         logger.info(
             "转换成功 %s：%d sheet / %d 节点 / %d 关联 → %d 个文件",
             source.name,

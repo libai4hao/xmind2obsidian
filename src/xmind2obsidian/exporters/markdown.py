@@ -49,6 +49,8 @@ _HASH_TOKEN = re.compile(r"(^|(?<=\s))#(?=\S)")
 _BLOCK_RULE = re.compile(r"^(\s*)([-=*_])(?:\s*\2){2,}\s*$")
 _LEADING_PIPE = re.compile(r"^(\s*)\|")
 _UNDERSCORE_EMPHASIS = re.compile(r"(?<!\w)(_+)(?=\S)(.+?)(?<=\S)\1(?!\w)")
+#: Characters that make a Markdown autolink impossible; such URLs keep the text form.
+_AUTOLINK_UNSAFE = re.compile(r"[\s<>]")
 #: How deep the degraded outline is indented; deeper levels keep their number.
 _MAX_LIST_INDENT = 8
 
@@ -154,6 +156,20 @@ def _cell(value: str | None) -> str:
     if value is None:
         return "-"
     return _escape_inline(" ".join(value.split())).replace("|", "\\|") or "-"
+
+
+def _hyperlink(value: str) -> str:
+    """Render one imported link so Obsidian makes it clickable.
+
+    The escaped-text form kept the URL readable but dead: Obsidian only renders a
+    link when it is an autolink (``<https://…>``) or a Markdown link. URLs with
+    whitespace or angle brackets cannot be autolinks, so those keep the escaped
+    text form instead of producing broken markup.
+    """
+    url = value.strip()
+    if not url or _AUTOLINK_UNSAFE.search(url):
+        return _escape_inline(url, tags=False)
+    return f"<{url}>"
 
 
 class MarkdownExporter(Exporter):
@@ -353,7 +369,7 @@ class MarkdownExporter(Exporter):
             if node.markers:
                 details.append("标记：" + _escape_inline("、".join(node.markers)))
             if node.hyperlinks:
-                details.append("链接：" + _escape_inline("、".join(node.hyperlinks), tags=False))
+                details.append("链接：" + "、".join(_hyperlink(link) for link in node.hyperlinks))
             if details:
                 entries.append(f"- **条件标签 · {_heading(node.title)}**：" + "；".join(details))
         if not entries:
@@ -394,7 +410,7 @@ class MarkdownExporter(Exporter):
             if node.markers:
                 details.append("标记：" + _escape_inline("、".join(node.markers)))
             if node.hyperlinks:
-                details.append("链接：" + _escape_inline("、".join(node.hyperlinks), tags=False))
+                details.append("链接：" + "、".join(_hyperlink(link) for link in node.hyperlinks))
             if details:
                 mermaid_ids = "、".join(ids[node.id])
                 items.append(f"- **{mermaid_ids} · {_heading(node.title)}**：" + "；".join(details))

@@ -71,6 +71,10 @@ def validate_graph(sheet: Sheet, graph: Graph, *, mode: str = "tree") -> list[st
         source = internal_to_mermaid.get(relationship.source_id)
         target = internal_to_mermaid.get(relationship.target_id)
         if source is None or target is None:
+            # build() never merges a relationship endpoint, so this is normally a
+            # cross-block link. Keep the merged case as defence in depth: a graph
+            # assembled by hand (or by a future rule change) must fail loudly
+            # instead of silently losing the dashed edge.
             if (
                 relationship.source_id in graph.merged_ids
                 or relationship.target_id in graph.merged_ids

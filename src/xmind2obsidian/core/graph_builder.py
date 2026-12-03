@@ -167,14 +167,13 @@ class GraphBuilder:
                     )
 
         for relationship in sheet.relationships:
+            # A relationship endpoint is never merged into a condition label (see
+            # ``_collect_merged``), so an absent endpoint here means it is simply
+            # outside this block: cross-block links are reported once per sheet.
             if (
                 relationship.source_id not in mermaid_ids
                 or relationship.target_id not in mermaid_ids
             ):
-                if relationship.source_id in merged or relationship.target_id in merged:
-                    graph.warnings.append(
-                        f"关联关系 {relationship.id} 的端点已被合并为条件标签，未绘制虚线"
-                    )
                 continue
             graph.edges.append(
                 GraphEdge(
@@ -414,6 +413,10 @@ def _plan_block(
         # previous ones, failed on the node badge and descended, which is what made
         # a single chain quadratic. Along one chain prefix+1+subtree is constant,
         # so this projection decides the whole walk in one step.
+        # It is deliberately an upper bound: condition nodes that end up merged
+        # into edge labels are still counted, which can over-estimate a block by
+        # a node or two and split once more than strictly needed. Under-counting
+        # would emit an over-budget block, so the cheap safe side wins.
         projected_nodes = node.depth + 1 + subtree_sizes.get(current_root, 0)
         over_nodes = projected_nodes > options.max_nodes_per_graph
 

@@ -57,12 +57,23 @@ def test_notes_and_extra_sections(legacy_file: Path) -> None:
     assert "### 节点附加信息" in text
     assert "标签：规划" in text
     assert "标记：priority-1" in text
-    assert "链接：https://example.com/plan" in text
+    assert "链接：<https://example.com/plan>" in text
 
 
 def test_id_map_can_be_disabled(legacy_file: Path) -> None:
     text = _render(legacy_file, include_id_map=False)
     assert "### 节点 ID 映射" not in text
+
+
+def test_hyperlinks_are_clickable_autolinks_with_the_url_untouched() -> None:
+    from xmind2obsidian.exporters.markdown import _hyperlink
+
+    # ``_``/``~``/``#`` must survive verbatim: escaping them made the URL dead.
+    assert _hyperlink("https://example.com/a_b~c#frag") == "<https://example.com/a_b~c#frag>"
+    # Autolinks cannot hold whitespace or angle brackets; those degrade to text.
+    assert _hyperlink("https://example.com/a b") == "https://example.com/a b"
+    assert _hyperlink("https://example.com/<x>") == "https://example.com/&lt;x&gt;"
+    assert _hyperlink("") == ""
 
 
 def test_output_is_byte_identical_on_rerender(legacy_file: Path) -> None:

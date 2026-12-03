@@ -198,6 +198,49 @@ def test_info_on_corrupted_file_returns_one(
     assert "Traceback" not in captured.err
 
 
+def test_info_on_directory_says_it_is_not_a_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory used to be reported as "不是 .xmind 文件", i.e. as a typo."""
+    code = main(["info", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "输入不是文件" in captured.err
+    assert "不是 .xmind" not in captured.err
+
+
+def test_degraded_run_logs_and_reports_that_nothing_was_written(
+    legacy_file: Path, tmp_path: Path
+) -> None:
+    """``--format mmd`` + every block degraded used to be a silent empty success."""
+    output = tmp_path / "vault"
+
+    code = main(
+        [
+            "convert",
+            "-i",
+            str(legacy_file),
+            "-o",
+            str(output),
+            "--format",
+            "mmd",
+            "--max-nodes",
+            "1",
+            "--quiet",
+        ]
+    )
+
+    assert code == 0
+    assert not list(output.glob("*.mmd"))
+    log = (output / "logs" / "conversion.log").read_text(encoding="utf-8")
+    assert "降级为嵌套列表" in log
+    assert "没有生成任何产物" in log
+    report = json.loads((output / "conversion-report.json").read_text(encoding="utf-8"))
+    warnings = report["results"][0]["warnings"]
+    assert any("没有生成任何产物" in warning for warning in warnings)
+
+
 def test_config_logging_section_is_honoured(tmp_path: Path, legacy_file: Path) -> None:
     log_dir = tmp_path / "config-logs"
     config = tmp_path / "config.toml"

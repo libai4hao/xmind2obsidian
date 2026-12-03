@@ -19,6 +19,7 @@ from xmind2obsidian import ConvertOptions, convert_file
 from xmind2obsidian.adapters import xmind_zen
 from xmind2obsidian.cli import build_parser
 from xmind2obsidian.infrastructure.config import _ALLOWED_KEYS
+from xmind2obsidian.infrastructure.logger import configure_logging
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -115,3 +116,90 @@ def test_documented_budgets_are_the_real_defaults() -> None:
     assert options.max_chars_per_graph == 50000
     assert options.report is True
     assert options.split_large_sheets is True
+
+
+def _documented_defaults() -> dict[str, str]:
+    """``flag -> default cell`` from the README parameter table."""
+    block = README.split("### 参数")[1].split("退出码")[0]
+    documented: dict[str, str] = {}
+    for line in block.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        flags = re.findall(r"--[a-z][a-z-]*", cells[0]) if cells else []
+        if len(cells) < 3 or not flags:
+            continue
+        flag = flags[-1].lstrip("-").replace("-", "_")
+        documented[flag] = cells[2].strip("`")
+    return documented
+
+
+def test_readme_default_column_matches_the_code() -> None:
+    """A default that drifts in code but not in the table is a silent lie.
+
+    ``--config`` / ``--log-dir`` / ``--input`` / ``--output`` have prose instead
+    of a literal default, so they are pinned explicitly.
+    """
+    options = ConvertOptions()
+    parser = _convert_parser()
+    cli_defaults = {action.dest: action.default for action in parser._actions}
+    # ``--log-level`` stays unset on the parser so config/TOML can win; the
+    # effective default lives in ``configure_logging``.
+    assert cli_defaults["log_level"] is None
+    expected: dict[str, str] = {
+        "input": "必填",
+        "output": "必填",
+        "config": "无",
+        "log_dir": "<output>/logs",
+        "log_level": str(configure_logging.__kwdefaults__["level"]),
+        "quiet": "false",
+    }
+    expected.update(
+        {
+            "recursive": options.recursive,
+            "direction": options.direction,
+            "mode": options.mode,
+            "format": options.output_format,
+            "split_sheets": options.split_sheets,
+            "preserve_subdirs": options.preserve_subdirs,
+            "overwrite": options.overwrite,
+            "id_map": options.include_id_map,
+            "timestamp": options.include_timestamp,
+            "split_large_sheets": options.split_large_sheets,
+            "max_nodes": options.max_nodes_per_graph,
+            "max_edges": options.max_edges_per_graph,
+            "max_chars": options.max_chars_per_graph,
+            "backend": options.backend,
+            "report": options.report,
+        }
+    )
+
+    documented = _documented_defaults()
+    assert set(documented) == set(expected), (
+        f"参数表行与预期不一致：多 {sorted(set(documented) - set(expected))}，"
+        f"缺 {sorted(set(expected) - set(documented))}"
+    )
+    mismatched = {
+        flag: (documented[flag], str(value).lower() if isinstance(value, bool) else str(value))
+        for flag, value in expected.items()
+        if documented[flag] != (str(value).lower() if isinstance(value, bool) else str(value))
+    }
+    assert not mismatched, f"README 默认值与代码不一致：{mismatched}"
+
+
+def test_readme_escaping_claim_matches_the_exporter() -> None:
+    """The escaping paragraph must describe what ``_escape_inline`` really does."""
+    from xmind2obsidian.exporters.markdown import _escape_inline, _hyperlink
+
+    assert _escape_inline("*强调*") == "\\*强调\\*"
+    assert _escape_inline("_斜体_") == "\\_斜体\\_"
+    assert _escape_inline("~~删除~~") == "\\~\\~删除\\~\\~"
+    assert _escape_inline("c_symbol_heart") == "c_symbol_heart"
+    assert _hyperlink("https://example.com/a_b#frag") == "<https://example.com/a_b#frag>"
+
+    paragraph = next(
+        line for line in README.splitlines() if line.startswith("- **Obsidian 语法隔离**")
+    )
+    assert "目前不处理" not in paragraph
+    for token in ("`*`", "`~`", "`_`", "`<https://…>`"):
+        assert token in paragraph, f"README 转义段落缺少 {token}"

@@ -61,4 +61,4 @@ flowchart TD
 
 ### 节点附加信息
 
-- **N0001 · 项目规划**：标签：规划；标记：priority-1；链接：https://example.com/plan
+- **N0001 · 项目规划**：标签：规划；标记：priority-1；链接：<https://example.com/plan>

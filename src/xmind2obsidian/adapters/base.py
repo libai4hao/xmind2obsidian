@@ -50,18 +50,28 @@ class RawDocument:
     warnings: list[str] = field(default_factory=list)
 
 
+def validate_xmind_input(file_path: Path) -> None:
+    """Reject a path that cannot be an XMind file before opening anything.
+
+    Kept as a module function because the facade needs the same three checks
+    *before* it inspects the container: without them a directory was reported as
+    "不是 .xmind 文件", which sends the user looking for a typo in the name.
+    """
+    if not file_path.exists():
+        raise InputNotFoundError(f"输入文件不存在：{file_path}")
+    if not file_path.is_file():
+        raise InvalidInputError(f"输入不是文件：{file_path}")
+    if file_path.suffix.lower() != ".xmind":
+        raise InvalidInputError(f"不是 .xmind 文件：{file_path}")
+
+
 class XMindParserAdapter(ABC):
     """Interface every XMind reader must implement."""
 
     name: ClassVar[str] = "base"
 
     def validate(self, file_path: Path) -> None:
-        if not file_path.exists():
-            raise InputNotFoundError(f"输入文件不存在：{file_path}")
-        if not file_path.is_file():
-            raise InvalidInputError(f"输入不是文件：{file_path}")
-        if file_path.suffix.lower() != ".xmind":
-            raise InvalidInputError(f"不是 .xmind 文件：{file_path}")
+        validate_xmind_input(file_path)
 
     @abstractmethod
     def detect_format(self, file_path: Path) -> str | None:

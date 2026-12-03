@@ -103,7 +103,7 @@ def test_markers_labels_and_links_reach_the_note(realistic_zen_file: Path, tmp_p
     assert "标记：star-red" in text
     assert "标记：c_symbol_heart" in text
     assert "标签：样式、重点" in text
-    assert "链接：https://cn.vuejs.org/guide/" in text
+    assert "链接：<https://cn.vuejs.org/guide/>" in text
 
 
 def test_rich_text_notes_become_plain_text(realistic_zen_file: Path, tmp_path: Path) -> None:
