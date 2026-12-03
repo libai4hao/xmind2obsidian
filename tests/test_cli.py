@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -317,3 +320,27 @@ def test_non_xmind_input_creates_no_output_tree(
     assert code == 2
     assert "不是 .xmind" in captured.err
     assert not output.exists()
+
+
+def test_chinese_output_survives_a_legacy_console_codepage() -> None:
+    # Status lines are Chinese; a cp1252 console (an English Windows runner)
+    # used to raise UnicodeEncodeError from a successful run.
+    root = Path(__file__).resolve().parents[1]
+    sample = root / "examples" / "input" / "发布流程.xmind"
+    environment = {
+        **os.environ,
+        "PYTHONIOENCODING": "cp1252",
+        "PYTHONPATH": str(root / "src"),
+    }
+
+    result = subprocess.run(
+        [sys.executable, "-m", "xmind2obsidian", "info", str(sample)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "UnicodeEncodeError" not in result.stderr
+    assert "Sheet" in result.stdout

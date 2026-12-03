@@ -29,7 +29,7 @@ from .core.options import (
 )
 from .core.rule_engine import RuleEngine
 from .infrastructure.config import load_config
-from .infrastructure.logger import configure_logging, terminal_safe
+from .infrastructure.logger import configure_logging, make_streams_resilient, terminal_safe
 from .infrastructure.report import write_json_report
 
 REPORT_NAME = "conversion-report.json"
@@ -116,6 +116,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Help text and every status line are Chinese: a legacy console codepage must
+    # not turn a finished conversion into a UnicodeEncodeError traceback.
+    make_streams_resilient()
     parser = build_parser()
     args = parser.parse_args(argv)
 

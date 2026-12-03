@@ -13,6 +13,7 @@
 - **Markdown 强调语法误解析**：为行内文本和备注转义星号、波浪线及成对强调下划线；保留 `c_symbol_heart` 等带内嵌下划线的技术标识。
 - **无效扩展名的副作用**：现有文件不是 `.xmind` 时，在创建日志目录之前返回输入错误；不存在路径的既有前置校验保持不变。
 - **打包脚本未过 lint 门禁**：`scripts/package.py` 按项目 `ruff` 配置重新格式化，并把末尾的 `False/True` 分支收成 `return not (...)`（SIM103），筛选行为不变。
+- **旧代码页控制台上中文输出崩溃**：状态行是中文，cp1252 控制台（CI 的 Windows runner、英文 Windows、重定向管道）会抛 `UnicodeEncodeError` 把一次成功的运行变成 traceback。`scripts/package.py` 与 CLI 入口现在把 stdout/stderr 的编码错误改为替换，退出码、报告与文件内容不变；UTF-8 / cp936 终端无差异。
 
 #### Added
 
@@ -22,8 +23,8 @@
 
 #### Verification
 
-- 全量测试：**364 passed / 6 skipped**（Windows + Python 3.11；跳过项为未设 `X2O_SAMPLE_DIR` 的真实样本验收与 xmindparser 缺失分支）。
-- 覆盖率：**98%**（行 99% / 分支 94%，`coverage report` 合计口径，高于项目 95% 门槛）。
+- 全量测试：**366 passed / 6 skipped**（Windows + Python 3.11；跳过项为未设 `X2O_SAMPLE_DIR` 的真实样本验收与 xmindparser 缺失分支）。
+- 覆盖率：**97%**（行 99% / 分支 94%，`coverage report` 合计口径，高于项目 95% 门槛）。
 - `ruff check` / `ruff format --check`：通过。
 - `compileall`：通过。
 

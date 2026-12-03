@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -14,6 +15,25 @@ _DATEFMT = "%Y-%m-%d %H:%M:%S"
 _TAG = "_xmind2obsidian_handler"
 _MAX_BYTES = 5 * 1024 * 1024
 _BACKUP_COUNT = 3
+
+
+def make_streams_resilient() -> None:
+    """Keep Chinese console output from crashing on a legacy codepage.
+
+    A cp1252 / cp437 console (an English Windows host, a CI runner, a redirected
+    pipe) cannot encode the Chinese status lines, and ``print`` would raise
+    ``UnicodeEncodeError`` after the work has already been done. Replacing the
+    unencodable characters keeps the exit code and the report intact; UTF-8 and
+    cp936 terminals are unaffected.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="replace")
+        except (OSError, ValueError):
+            continue
 
 
 def terminal_safe(value: object) -> str:

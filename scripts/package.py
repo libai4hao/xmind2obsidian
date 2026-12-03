@@ -108,7 +108,26 @@ def build_archive(output: Path) -> Path:
     return output
 
 
+def _use_resilient_streams() -> None:
+    """Never crash on a console whose codepage cannot show the status lines.
+
+    GitHub's Windows runners default to cp1252, so printing Chinese raised
+    ``UnicodeEncodeError`` and failed the packaging test; replacing instead of
+    raising keeps the script usable on legacy consoles while UTF-8 terminals see
+    no difference.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="replace")
+        except (OSError, ValueError):
+            continue
+
+
 def main(argv: list[str] | None = None) -> int:
+    _use_resilient_streams()
     parser = argparse.ArgumentParser(description="打包干净的 xmind2obsidian 源码 ZIP")
     parser.add_argument(
         "--output",

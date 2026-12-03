@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import runpy
 import subprocess
 import sys
@@ -35,6 +36,27 @@ def test_package_script_creates_clean_source_archive(tmp_path: Path) -> None:
     assert not any("/.tmp/" in f"/{name}" for name in names)
     assert not any("/__pycache__/" in f"/{name}" for name in names)
     assert not any(name.endswith((".pyc", ".whl", ".log")) for name in names)
+
+
+def test_package_script_survives_a_legacy_console_codepage(tmp_path: Path) -> None:
+    # The status lines are Chinese; a cp1252 console (GitHub's windows runner)
+    # used to turn that into UnicodeEncodeError and a non-zero exit.
+    root = Path(__file__).resolve().parents[1]
+    archive_path = tmp_path / "legacy" / "source.zip"
+    environment = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+
+    result = subprocess.run(
+        [sys.executable, str(root / "scripts" / "package.py"), "--output", str(archive_path)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "UnicodeEncodeError" not in result.stderr
+    assert archive_path.is_file()
 
 
 def test_package_filter_excludes_local_and_generated_paths() -> None:
